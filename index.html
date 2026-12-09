@@ -59,6 +59,9 @@
     /* Kahoot knoppen met 3D-diepte */
     .k-btn {
       transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.15s ease;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
     }
     .k-btn:active:not(:disabled) {
       transform: translateY(3px) scale(0.98);
@@ -363,9 +366,9 @@
     const TOPIC_PREFIX = 'grotekerstquiz2026';
     const NTFY_BASE = 'https://ntfy.sh';
     const BROKERS = [
-      'wss://broker.emqx.io:8084/mqtt',
-      'wss://broker.hivemq.com:8884/mqtt',
-      'wss://test.mosquitto.org:8081/mqtt'
+      { url: 'wss://public.cloud.shiftr.io/mqtt', username: 'public', password: 'public' },
+      { url: 'wss://broker.emqx.io:8084/mqtt' },
+      { url: 'wss://broker.hivemq.com:8884/mqtt' }
     ];
 
     let localChannel = null;
@@ -398,6 +401,7 @@
       netStatus: 'idle', // 'idle' | 'connecting' | 'ready' | 'error'
       joining: false,
       localAnswered: {},
+      lastStudentRenderKey: '',
       customPublicUrl: '',
       // Timers
       questionTimerInterval: null,
@@ -607,6 +611,7 @@
       clearTimeout(window._studentPingDelay);
       clearInterval(window._joinRetryInterval);
       clearTimeout(window._joinTimeout);
+      clearTimeout(window._esReconnectTimer);
       state.demoTimeouts.forEach(t => clearTimeout(t));
       state.demoTimeouts = [];
       if (state.eventSource) {
@@ -619,6 +624,7 @@
       }
       state.httpsReady = false;
       state.mqttReady = false;
+      state.lastStudentRenderKey = '';
       state.netStatus = 'idle';
     }
 
@@ -715,6 +721,13 @@
         if (es.readyState === EventSource.CLOSED) {
           state.httpsReady = false;
           updateNetStatus();
+          // Automatisch herverbinden als de proxy/browser de stream sluit
+          clearTimeout(window._esReconnectTimer);
+          window._esReconnectTimer = setTimeout(() => {
+            if (state.pin && (state.role === 'teacher' || state.role === 'student')) {
+              openNtfyStream(topic, useLatest, onPayload);
+            }
+          }, 2500);
         }
       };
     }
@@ -730,15 +743,19 @@
         return null;
       }
 
-      const brokerUrl = BROKERS[state.brokerIndex];
+      const brokerCfg = BROKERS[state.brokerIndex];
+      const opts = {
+        clientId: 'kq_' + Math.random().toString(36).slice(2, 10),
+        clean: true,
+        connectTimeout: 4500,
+        reconnectPeriod: 3000
+      };
+      if (brokerCfg.username) opts.username = brokerCfg.username;
+      if (brokerCfg.password) opts.password = brokerCfg.password;
+
       let client;
       try {
-        client = mqtt.connect(brokerUrl, {
-          clientId: 'kq_' + Math.random().toString(36).slice(2, 10),
-          clean: true,
-          connectTimeout: 4000,
-          reconnectPeriod: 0
-        });
+        client = mqtt.connect(brokerCfg.url, opts);
       } catch (e) {
         return null;
       }
@@ -756,7 +773,7 @@
 
       window._brokerFallbackTimer = setTimeout(() => {
         if (!client.connected) tryNextBroker();
-      }, 4200);
+      }, 4800);
 
       client.on('connect', () => {
         clearTimeout(window._brokerFallbackTimer);
@@ -810,27 +827,27 @@
       if (localChannel) {
         try { localChannel.postMessage(payloadObj); } catch (e) {}
       }
-
-      // 2. MQTT WebSocket back-up (indien verbonden)
+      // 2. MQTT WebSocket poort 443 (indien verbonden)
       if (state.mqttClient && state.mqttClient.connected) {
         try {
           state.mqttClient.publish(topic, JSON.stringify(payloadObj), { qos: 1, retain: true });
         } catch (e) {}
       }
 
-      // 3. Pure HTTPS poort 443 (gedebounced bij niet-urgente lobby-updates)
+      // 3. Pure HTTPS poort 443 (beperkt tot belangrijke statuswissels als WSS al actief is,
+      //    zodat de ntfy.sh 60-berichtenlimiet op schoolnetwerken nooit wordt bereikt)
       if (urgent) {
         clearTimeout(window._ntfyDebounceTimer);
         state.lastNtfyStateSent = Date.now();
         postToNtfy(topic, payloadObj);
-      } else if (state.session?.phase !== 'question') {
+      } else if (!state.mqttReady && state.session?.phase !== 'question') {
         clearTimeout(window._ntfyDebounceTimer);
         window._ntfyDebounceTimer = setTimeout(() => {
           if (state.role === 'teacher' && state.pin) {
             state.lastNtfyStateSent = Date.now();
             postToNtfy(stateTopic(state.pin), buildCompactStatePayload());
           }
-        }, 900);
+        }, 1200);
       }
     }
 
@@ -904,7 +921,11 @@
           if (state.session?.phase === 'lobby') playSound('join');
         }
         broadcastGameState(false);
-        render();
+        if (state.session?.phase === 'question') {
+          updateTeacherAnswerCount();
+        } else {
+          render();
+        }
         return;
       }
 
@@ -1191,6 +1212,19 @@
       return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     }
 
+    function updateTeacherAnswerCount() {
+      const countEl = document.getElementById('q-answered-count');
+      const totalEl = document.getElementById('q-total-players');
+      if (!countEl || !totalEl || !state.session) {
+        render();
+        return;
+      }
+      const qKey = String(state.session.qIndex);
+      const answeredCount = state.players.filter(p => p.answers && p.answers[qKey] !== undefined).length;
+      countEl.textContent = answeredCount;
+      totalEl.textContent = state.players.length;
+    }
+
     function submitPlayerAnswer(playerId, qIndex, choice, remainingMs, totalMs) {
       const p = state.players.find(x => x.id === playerId);
       if (!p) return;
@@ -1239,7 +1273,11 @@
 
       broadcastGameState(false);
       checkAllAnsweredTeacher();
-      render();
+      if (state.role === 'teacher' && state.session?.phase === 'question') {
+        updateTeacherAnswerCount();
+      } else {
+        render();
+      }
     }
 
     // =========================================================================
@@ -1279,15 +1317,18 @@
         try { localChannel.postMessage(msg); } catch (e) {}
       }
 
-      // 2. MQTT WebSocket back-up (indien verbonden)
-      if (state.mqttClient && state.mqttClient.connected) {
+      // 2. MQTT WebSocket poort 443 (indien verbonden)
+      const mqttConnected = !!(state.mqttClient && state.mqttClient.connected);
+      if (mqttConnected) {
         try {
           state.mqttClient.publish(topic, JSON.stringify(msg), { qos: 1 });
         } catch (e) {}
       }
 
-      // 3. Pure HTTPS poort 443 (primaire route)
-      postToNtfy(topic, msg);
+      // 3. Pure HTTPS poort 443 (altijd bij join/ping, en altijd als MQTT niet verbonden is)
+      if (!mqttConnected || msg.type !== 'submit_answer') {
+        postToNtfy(topic, msg);
+      }
     }
 
     function handleIncomingStateForStudent(msg) {
@@ -1694,7 +1735,7 @@
             <div class="flex items-center gap-4">
               <div class="px-4 py-2 rounded-xl bg-white/10 font-bold text-lg">
                 <i class="fa-solid fa-check-to-slot text-emerald-400 mr-2"></i>
-                <span class="text-white">${answeredCount}</span> / ${totalPlayers} geantwoord
+                <span id="q-answered-count" class="text-white">${answeredCount}</span> / <span id="q-total-players">${totalPlayers}</span> geantwoord
               </div>
               <button onclick="revealAnswer()" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm transition">
                 Stop & Toon Resultaat
@@ -2009,6 +2050,7 @@
     // --- LEERLING SCHERMEN (SMARTPHONE) ---
     function renderStudent(app) {
       if (!state.myPlayerId || state.joining) {
+        state.lastStudentRenderKey = '';
         app.innerHTML = renderStudentJoinForm();
         return;
       }
@@ -2025,6 +2067,7 @@
       const myRank = Math.max(1, sorted.findIndex(p => p.id === state.myPlayerId) + 1);
 
       if (phase === 'lobby' || phase === 'round_intro') {
+        state.lastStudentRenderKey = phase;
         app.innerHTML = `
           <div class="animate-pop max-w-md mx-auto text-center glass-card rounded-3xl p-8">
             <div class="text-6xl mb-4">${me.avatar}</div>
@@ -2041,6 +2084,7 @@
       }
 
       if (phase === 'break') {
+        state.lastStudentRenderKey = 'break';
         app.innerHTML = `
           <div class="animate-pop max-w-md mx-auto text-center glass-card rounded-3xl p-8 border-2 border-amber-400/50">
             <div class="text-7xl mb-4">🎄</div>
@@ -2057,6 +2101,13 @@
         const q = QUESTIONS[qIndex];
         const qKey = String(qIndex);
         const alreadyAnswered = (me.answers && me.answers[qKey] !== undefined) || (state.localAnswered[qIndex] !== undefined);
+        const renderKey = `q_${qIndex}_${alreadyAnswered ? 'done' : 'open'}`;
+
+        // Voorkom dat binnenkomende antwoorden van andere spelers de knoppen op deze telefoon opnieuw opbouwen
+        if (state.lastStudentRenderKey === renderKey) {
+          return;
+        }
+        state.lastStudentRenderKey = renderKey;
 
         if (alreadyAnswered) {
           app.innerHTML = `
@@ -2085,18 +2136,18 @@
         }
 
         app.innerHTML = `
-          <div class="animate-pop max-w-md mx-auto space-y-4">
+          <div class="animate-pop max-w-md mx-auto w-full space-y-3">
             <div class="text-center">
               <span class="text-xs font-bold uppercase tracking-widest text-amber-300">Vraag ${qIndex + 1} / ${QUESTIONS.length}</span>
-              ${q.emoji ? `<div class="text-4xl mt-1">${q.emoji}</div>` : ''}
+              ${q.emoji ? `<div class="text-3xl sm:text-4xl mt-1 leading-tight">${q.emoji}</div>` : ''}
             </div>
-            <div class="grid grid-cols-1 gap-3.5">
+            <div class="grid grid-cols-1 gap-2.5 sm:gap-3.5">
               ${q.options.map((opt, idx) => {
                 const st = q.type === 'tf' ? (idx === 0 ? KAHOOT_STYLES[3] : KAHOOT_STYLES[0]) : KAHOOT_STYLES[idx];
                 return `
-                  <button onclick="handleStudentAnswer(${idx})" class="k-btn ${st.bg} w-full rounded-2xl p-5 flex items-center gap-4 text-left text-white shadow-lg">
-                    <span class="w-11 h-11 shrink-0 rounded-xl bg-black/20 flex items-center justify-center text-2xl font-black">${st.icon}</span>
-                    <span class="font-display font-extrabold text-lg leading-snug">${escapeHtml(opt)}</span>
+                  <button type="button" onclick="handleStudentAnswer(${idx})" class="k-btn ${st.bg} w-full rounded-2xl p-3.5 sm:p-5 flex items-center gap-3.5 sm:gap-4 text-left text-white shadow-lg">
+                    <span class="w-10 h-10 sm:w-11 sm:h-11 shrink-0 rounded-xl bg-black/20 flex items-center justify-center text-xl sm:text-2xl font-black">${st.icon}</span>
+                    <span class="font-display font-extrabold text-base sm:text-lg leading-snug">${escapeHtml(opt)}</span>
                   </button>
                 `;
               }).join('')}
@@ -2107,6 +2158,7 @@
       }
 
       if (phase === 'reveal' || phase === 'leaderboard') {
+        state.lastStudentRenderKey = `${phase}_${state.session.qIndex}`;
         const qKey = String(state.session.qIndex);
         const myAns = me.answers?.[qKey];
         const isCorrect = myAns?.correct;
