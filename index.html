@@ -1,0 +1,1943 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>De Grote Kerstquiz – Live</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Plus+Jakarta+Sans:wght@700;800;900&display=swap" rel="stylesheet">
+  <!-- Font Awesome -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <!-- QRCode.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- PeerJS voor directe live-verbinding tussen digibord en smartphones -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+  <style>
+    :root {
+      --kahoot-red: #E21B3C;
+      --kahoot-blue: #1368CE;
+      --kahoot-yellow: #D89E00;
+      --kahoot-green: #26890C;
+    }
+
+    body {
+      font-family: 'DM Sans', sans-serif;
+      background: radial-gradient(circle at top center, #143628 0%, #0A1D16 55%, #06110D 100%);
+      color: #FAF8F5;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    h1, h2, h3, .font-display {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+    }
+
+    /* Subtiele vallende sneeuwvlokjes */
+    .snowflake {
+      position: fixed;
+      top: -10px;
+      color: rgba(255, 255, 255, 0.35);
+      pointer-events: none;
+      z-index: 0;
+      animation: fall linear infinite;
+      user-select: none;
+    }
+
+    @keyframes fall {
+      0% { transform: translateY(-10px) translateX(0px) rotate(0deg); opacity: 0; }
+      10% { opacity: 0.7; }
+      90% { opacity: 0.5; }
+      100% { transform: translateY(105vh) translateX(35px) rotate(360deg); opacity: 0; }
+    }
+
+    /* Kahoot knoppen met 3D-diepte */
+    .k-btn {
+      transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.15s ease;
+    }
+    .k-btn:active:not(:disabled) {
+      transform: translateY(3px) scale(0.98);
+    }
+    .k-red { background-color: #E21B3C; box-shadow: 0 6px 0 #9E1229; }
+    .k-blue { background-color: #1368CE; box-shadow: 0 6px 0 #0C478E; }
+    .k-yellow { background-color: #D89E00; box-shadow: 0 6px 0 #966D00; }
+    .k-green { background-color: #26890C; box-shadow: 0 6px 0 #195D08; }
+
+    /* Animaties */
+    @keyframes popIn {
+      0% { opacity: 0; transform: scale(0.9) translateY(14px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    .animate-pop {
+      animation: popIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    @keyframes pulseGold {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(252, 211, 77, 0.45); }
+      50% { box-shadow: 0 0 0 14px rgba(252, 211, 77, 0); }
+    }
+    .pulse-gold {
+      animation: pulseGold 2s infinite;
+    }
+
+    /* Confetti canvas */
+    #confetti-canvas {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 50;
+    }
+
+    /* Glassmorphism kaarten */
+    .glass-card {
+      background: rgba(255, 255, 255, 0.07);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    /* QR container */
+    #qr-container img, #qr-container canvas {
+      margin: 0 auto;
+      border-radius: 12px;
+    }
+  </style>
+</head>
+<body class="relative selection:bg-amber-400 selection:text-emerald-950">
+
+  <!-- Sneeuw & Confetti lagen -->
+  <div id="snow-layer" aria-hidden="true"></div>
+  <canvas id="confetti-canvas"></canvas>
+
+  <!-- Toast notificatie -->
+  <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-xl bg-amber-400 text-emerald-950 font-bold shadow-2xl transition-all duration-300 opacity-0 pointer-events-none translate-y-4 text-center max-w-[90vw]">
+    Melding
+  </div>
+
+  <!-- Bovenbalk -->
+  <header class="relative z-20 w-full px-4 sm:px-8 py-3 flex items-center justify-between border-b border-white/10 bg-black/20 backdrop-blur-md">
+    <div class="flex items-center gap-3 cursor-pointer" onclick="confirmReturnHome()">
+      <span class="text-2xl sm:text-3xl">🎄</span>
+      <div>
+        <span class="font-display font-extrabold text-lg sm:text-xl tracking-tight text-amber-300">De Grote Kerstquiz</span>
+        <span id="header-badge" class="hidden sm:inline-block ml-2 text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/10 text-emerald-200">Live</span>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 sm:gap-3">
+      <div id="header-pin-pill" class="hidden items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-sm font-bold">
+        <span class="text-emerald-200">PIN:</span>
+        <span id="header-pin-val" class="text-amber-300 tracking-widest font-display text-base">------</span>
+      </div>
+      <button id="sound-toggle" onclick="toggleSound()" class="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition" title="Geluid aan/uit">
+        <i id="sound-icon" class="fa-solid fa-volume-high"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- Hoofdcontainer -->
+  <main id="app" class="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 min-h-[calc(100vh-68px)] flex flex-col justify-center">
+    <!-- Wordt dynamisch gevuld door JavaScript -->
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. QUIZDATA (25 VRAGEN + ACTIEVE PAUZE)
+    // =========================================================================
+    const ROUNDS = [
+      { id: 1, title: "Ronde 1: Films & Gaming", subtitle: "6 vragen • Snelheid levert extra punten op!", icon: "🎬", color: "from-red-600 to-rose-800" },
+      { id: 2, title: "Ronde 2: Muziek & Hits", subtitle: "6 vragen • Ken jij alle kersthits?", icon: "🎵", color: "from-blue-600 to-indigo-800" },
+      { id: 4, title: "Ronde 4: Feit of Fabel?", subtitle: "6 stellingen • Waar of Niet waar?", icon: "⚖️", color: "from-emerald-600 to-teal-800" },
+      { id: 5, title: "Ronde 5: Emoji-Kerstpuzzel", subtitle: "6 puzzels • Raad de film of het liedje!", icon: "🧩", color: "from-amber-500 to-orange-700" },
+      { id: 6, title: "Finale: Schiftingsvraag", subtitle: "1 beslissende schattingsvraag • Hoe dichterbij, hoe meer punten!", icon: "🏆", color: "from-purple-600 to-fuchsia-800" }
+    ];
+
+    const QUESTIONS = [
+      // RONDE 1: Films & Gaming
+      {
+        round: 1, type: "mc", time: 30,
+        question: "Home Alone: Bestaat de gangsterfilm 'Angels with Filthy Souls' echt?",
+        options: ["Nee, speciaal voor Home Alone gefilmd", "Ja, een klassieker uit 1938", "Ja, een oude radio-opname", "Nee, het was een reclamefilm"],
+        correct: 0,
+        explanation: "De film bestaat niet echt — de scène werd speciaal voor Home Alone gefilmd!"
+      },
+      {
+        round: 1, type: "mc", time: 20,
+        question: "Minecraft: Wat verandert er van 24 tot 26 december aan alle kisten?",
+        options: ["Ze geven dubbele loot", "Ze worden kerstcadeautjes", "Ze spelen kerstmuziek af", "Ze verdwijnen onder sneeuw"],
+        correct: 1,
+        explanation: "Alle gewone kisten veranderen automatisch in rood-groene kerstcadeautjes!"
+      },
+      {
+        round: 1, type: "mc", time: 20,
+        question: "Mean Girls: Op welk kerstnummer dansen ze tijdens de talentenjacht?",
+        options: ["All I Want for Christmas Is You", "Santa Baby", "Jingle Bell Rock", "Rockin' Around the Christmas Tree"],
+        correct: 2,
+        explanation: "Ze dansen op Jingle Bell Rock!"
+      },
+      {
+        round: 1, type: "mc", time: 20,
+        question: "The Grinch: Hoe heet de trouwe hond van de Grinch?",
+        options: ["Rex", "Buddy", "Toby", "Max"],
+        correct: 3,
+        explanation: "De trouwe hond van de Grinch heet Max!"
+      },
+      {
+        round: 1, type: "mc", time: 20,
+        question: "Jack Skellington: Welke feestdag ontdekt hij via een portaal?",
+        options: ["Kerstmis (Christmas Town)", "Pasen (Easter Town)", "Valentijnsdag", "Oud & Nieuw"],
+        correct: 0,
+        explanation: "Hij ontdekt Kerstmis (Christmas Town)!"
+      },
+      {
+        round: 1, type: "mc", time: 20,
+        question: "Actieklassieker (1988): Hoe heet de kerst-actiefilm met Bruce Willis?",
+        options: ["Lethal Weapon", "Die Hard", "Home Alone 2", "Bad Santa"],
+        correct: 1,
+        explanation: "Die Hard — elk jaar opnieuw het onderwerp van de grote kerstfilm-discussie!"
+      },
+
+      // RONDE 2: Muziek & Hits
+      {
+        round: 2, type: "mc", time: 20,
+        question: "Whamageddon: Wat is het enige doel in december?",
+        options: ["Zoveel mogelijk kersthits zingen", "Elke dag een kersthit delen", "Last Christmas van Wham! vermijden", "Mariah Carey als eerste horen"],
+        correct: 2,
+        explanation: "Zo lang mogelijk het origineel van Last Christmas vermijden (covers mogen wel)!"
+      },
+      {
+        round: 2, type: "mc", time: 20,
+        question: "Mariah Carey: In welk decennium verscheen deze mega kersthit?",
+        options: ["Jaren 80", "Jaren 90 (1994)", "Jaren 2000", "Jaren 70"],
+        correct: 1,
+        explanation: "All I Want for Christmas Is You verscheen in 1994 (jaren 90)!"
+      },
+      {
+        round: 2, type: "mc", time: 20,
+        question: "Ariana Grande: Welke kersthit bracht zij uit in 2014?",
+        options: ["Santa Tell Me", "Underneath the Tree", "Mistletoe", "Snowman"],
+        correct: 0,
+        explanation: "Santa Tell Me uit 2014!"
+      },
+      {
+        round: 2, type: "mc", time: 20,
+        question: "Zangeres met pruik: Wie zingt het kerstnummer 'Snowman'?",
+        options: ["Billie Eilish", "Sia", "Dua Lipa", "Katy Perry"],
+        correct: 1,
+        explanation: "Sia!"
+      },
+      {
+        round: 2, type: "mc", time: 20,
+        question: "Last Christmas: Hoe heet het Britse duo achter deze hit uit 1984?",
+        options: ["Tears for Fears", "Pet Shop Boys", "Wham!", "Duran Duran"],
+        correct: 2,
+        explanation: "Wham! (George Michael & Andrew Ridgeley)."
+      },
+      {
+        round: 2, type: "mc", time: 20,
+        question: "Spotify-record: Welk kerstnummer is wereldwijd het vaakst gestreamd?",
+        options: ["Last Christmas", "Snowman", "Jingle Bell Rock", "All I Want for Christmas Is You"],
+        correct: 3,
+        explanation: "All I Want for Christmas Is You van Mariah Carey!"
+      },
+
+      // RONDE 4: Feit of Fabel? (na de actieve pauze)
+      {
+        round: 4, type: "tf", time: 20,
+        question: "KFC in Japan: Miljoenen Japanners eten gefrituurde kip op kerstavond.",
+        options: ["FEIT (Waar)", "FABEL (Niet waar)"],
+        correct: 0,
+        explanation: "Feit! Een enorme kersttraditie in Japan sinds een KFC-campagne in 1974."
+      },
+      {
+        round: 4, type: "tf", time: 20,
+        question: "Coca-Cola: Vóór 1931 droeg de kerstman altijd een groen pak. Coca-Cola heeft hem een rood pakje aangedaan.",
+        options: ["FEIT (Waar)", "FABEL (Niet waar)"],
+        correct: 1,
+        explanation: "Fabel! De kerstman droeg al eerder rood; Coca-Cola maakte het alleen wereldberoemd."
+      },
+      {
+        round: 4, type: "tf", time: 20,
+        question: "Oekraïne: Een nepspin in de kerstboom brengt daar geluk.",
+        options: ["FEIT (Waar)", "FABEL (Niet waar)"],
+        correct: 0,
+        explanation: "Feit! Volgens een oud volksverhaal brengt een nepspin met spinnenweb geluk."
+      },
+      {
+        round: 4, type: "tf", time: 20,
+        question: "Jingle Bells: Dit lied werd oorspronkelijk niet geschreven voor Kerstmis, maar voor Thanksgiving.",
+        options: ["FEIT (Waar)", "FABEL (Niet waar)"],
+        correct: 0,
+        explanation: "Feit! Het werd in 1857 oorspronkelijk geschreven voor Thanksgiving."
+      },
+      {
+        round: 4, type: "tf", time: 20,
+        question: "Twaalf rendieren: Twaalf rendieren trekken samen de arrenslee.",
+        options: ["FEIT (Waar)", "FABEL (Niet waar)"],
+        correct: 1,
+        explanation: "Fabel! Het zijn er 9 (inclusief Rudolph)."
+      },
+      {
+        round: 4, type: "tf", time: 20,
+        question: "Ruimtemuziek: 'Jingle Bells' was het eerste liedje ooit gespeeld in de ruimte.",
+        options: ["FEIT (Waar)", "FABEL (Niet waar)"],
+        correct: 0,
+        explanation: "Feit! Gespeeld op een mini-mondharmonica aan boord van Gemini 6A in 1965."
+      },
+
+      // RONDE 5: Emoji-Kerstpuzzel
+      {
+        round: 5, type: "mc", time: 20,
+        emoji: "👦🏻😱🏠🎄",
+        question: "Raad de kerstfilm (2 woorden)",
+        options: ["Home Alone", "Elf", "Bad Santa", "The Holiday"],
+        correct: 0,
+        explanation: "Home Alone!"
+      },
+      {
+        round: 5, type: "mc", time: 20,
+        emoji: "❄️⛄👸🏼🎶",
+        question: "Raad de film (1 woord)",
+        options: ["Klaus", "Frozen", "Noelle", "Scrooge"],
+        correct: 1,
+        explanation: "Frozen!"
+      },
+      {
+        round: 5, type: "mc", time: 20,
+        emoji: "🚂🎟️❄️🔔🎅",
+        question: "Raad de kerstfilm (3 woorden)",
+        options: ["The Christmas Chronicles", "A Christmas Carol", "The Polar Express", "Night Before Christmas"],
+        correct: 2,
+        explanation: "The Polar Express!"
+      },
+      {
+        round: 5, type: "mc", time: 20,
+        emoji: "💔🎄🎁🔙",
+        question: "Raad het kerstliedje (2 woorden)",
+        options: ["Blue Christmas", "White Christmas", "Merry Christmas", "Last Christmas"],
+        correct: 3,
+        explanation: "Last Christmas!"
+      },
+      {
+        round: 5, type: "mc", time: 20,
+        emoji: "🎅👶🚗💍",
+        question: "Raad het kerstliedje (2 woorden)",
+        options: ["Santa Baby", "Santa Claus", "Dear Santa", "Little Saint"],
+        correct: 0,
+        explanation: "Santa Baby!"
+      },
+      {
+        round: 5, type: "mc", time: 20,
+        emoji: "💚👹🎄🐶",
+        question: "Raad de kerstfilm (2 woorden)",
+        options: ["Jack Frost", "The Grinch", "Arthur Christmas", "Krampus"],
+        correct: 1,
+        explanation: "The Grinch!"
+      },
+
+      // FINALE: SCHIFTINGSVRAAG (Vraag 25)
+      {
+        round: 6, type: "number", time: 30,
+        question: "Schiftingsvraag: Hoeveel seconden duurt 'All I Want for Christmas Is You' van Mariah Carey?",
+        correctNumber: 241,
+        explanation: "Het nummer duurt precies 241 seconden (4 minuten en 1 seconde)!"
+      }
+    ];
+
+    const AVATARS = ["🎄", "🎅", "⛄", "🦌", "🎁", "🍪", "🔔", "⭐"];
+    const KAHOOT_STYLES = [
+      { bg: "k-red", icon: "▲", label: "Rood" },
+      { bg: "k-blue", icon: "◆", label: "Blauw" },
+      { bg: "k-yellow", icon: "●", label: "Geel" },
+      { bg: "k-green", icon: "■", label: "Groen" }
+    ];
+
+    // =========================================================================
+    // 2. APPLICATIESTATE & LIVE VERBINDINGEN (PEERJS + BROADCASTCHANNEL)
+    // =========================================================================
+    const PEER_PREFIX = 'grote-kerstquiz-nl-';
+    let localChannel = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        localChannel = new BroadcastChannel('kerstquiz_live_channel');
+      }
+    } catch (e) {
+      localChannel = null;
+    }
+
+    let state = {
+      role: null, // 'teacher' | 'student' | null
+      pin: null,
+      session: null,
+      players: [],
+      myPlayerId: null,
+      myName: '',
+      selectedAvatar: AVATARS[0],
+      soundOn: true,
+      // Verbindingsstatus
+      peer: null,
+      peerStatus: 'idle', // 'idle' | 'connecting' | 'ready' | 'error'
+      connections: {},    // Voor leerkracht: map van peerId -> DataConnection
+      hostConn: null,     // Voor leerling: DataConnection naar leerkracht
+      joining: false,
+      localAnswered: {},  // Optimistische lokale status voor leerling per vraagindex
+      customPublicUrl: '',
+      // Timers
+      questionTimerInterval: null,
+      demoTimeouts: [],
+      breakSecondsLeft: 600,
+      breakTimerInterval: null,
+      breakRunning: false
+    };
+
+    // =========================================================================
+    // 3. WEB AUDIO API GELUIDSEFFECTEN
+    // =========================================================================
+    let audioCtx = null;
+    function getAudio() {
+      if (!state.soundOn) return null;
+      if (!audioCtx) {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (AudioContext) audioCtx = new AudioContext();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+      return audioCtx;
+    }
+
+    function playTone(freq, duration = 0.12, type = 'sine', gainVal = 0.12) {
+      const ctx = getAudio();
+      if (!ctx) return;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, ctx.currentTime);
+      gain.gain.setValueAtTime(gainVal, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + duration);
+    }
+
+    function playSound(name) {
+      if (!state.soundOn) return;
+      if (name === 'tick') playTone(880, 0.05, 'triangle', 0.06);
+      if (name === 'join') { playTone(523, 0.1, 'sine', 0.1); setTimeout(() => playTone(659, 0.12, 'sine', 0.1), 90); }
+      if (name === 'click') playTone(600, 0.06, 'sine', 0.08);
+      if (name === 'reveal') { playTone(440, 0.12, 'triangle', 0.12); setTimeout(() => playTone(660, 0.25, 'triangle', 0.14), 120); }
+      if (name === 'fanfare') {
+        [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => playTone(f, 0.28, 'triangle', 0.15), i * 130));
+      }
+    }
+
+    window.toggleSound = function() {
+      state.soundOn = !state.soundOn;
+      const icon = document.getElementById('sound-icon');
+      icon.className = state.soundOn ? 'fa-solid fa-volume-high' : 'fa-solid fa-volume-xmark text-rose-400';
+      showToast(state.soundOn ? 'Geluid staat aan 🔊' : 'Geluid staat uit 🔇');
+    };
+
+    // =========================================================================
+    // 4. HULPFUNCTIES (TOAST, SNEEUW, CONFETTI, URLS)
+    // =========================================================================
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('opacity-0', 'translate-y-4');
+      el.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => {
+        el.classList.add('opacity-0', 'translate-y-4');
+        el.classList.remove('opacity-100', 'translate-y-0');
+      }, 3000);
+    }
+
+    function initSnow() {
+      const layer = document.getElementById('snow-layer');
+      const flakes = ['❄', '❅', '❆', '•'];
+      for (let i = 0; i < 28; i++) {
+        const span = document.createElement('span');
+        span.className = 'snowflake';
+        span.textContent = flakes[i % flakes.length];
+        span.style.left = Math.random() * 100 + 'vw';
+        span.style.fontSize = (10 + Math.random() * 14) + 'px';
+        span.style.animationDuration = (7 + Math.random() * 10) + 's';
+        span.style.animationDelay = (-Math.random() * 15) + 's';
+        layer.appendChild(span);
+      }
+    }
+
+    function launchConfetti() {
+      const canvas = document.getElementById('confetti-canvas');
+      const ctx = canvas.getContext('2d');
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      const colors = ['#FCD34D', '#E21B3C', '#26890C', '#1368CE', '#FFFFFF', '#F59E0B'];
+      const pieces = Array.from({ length: 130 }, () => ({
+        x: Math.random() * canvas.width,
+        y: Math.random() * -canvas.height,
+        w: 7 + Math.random() * 7,
+        h: 10 + Math.random() * 8,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        vy: 2.5 + Math.random() * 4,
+        vx: (Math.random() - 0.5) * 2.5,
+        rot: Math.random() * 360,
+        vrot: (Math.random() - 0.5) * 8
+      }));
+      let frames = 0;
+      function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        pieces.forEach(p => {
+          p.x += p.vx;
+          p.y += p.vy;
+          p.rot += p.vrot;
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate((p.rot * Math.PI) / 180);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+          ctx.restore();
+        });
+        frames++;
+        if (frames < 260) requestAnimationFrame(draw);
+        else ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      draw();
+    }
+
+    function isLocalOrSandboxEnv() {
+      const proto = window.location.protocol;
+      const host = window.location.hostname;
+      return proto === 'file:' || proto === 'blob:' || proto === 'about:' ||
+             window.location.origin === 'null' ||
+             host.includes('googleusercontent.com') || host.includes('usercontent.goog');
+    }
+
+    function getJoinUrl() {
+      if (state.customPublicUrl && state.customPublicUrl.trim().startsWith('http')) {
+        const cleanBase = state.customPublicUrl.trim().split('?')[0];
+        return `${cleanBase}?pin=${state.pin}`;
+      }
+      return `${window.location.origin}${window.location.pathname}?pin=${state.pin}`;
+    }
+
+    window.updateCustomUrl = function(val) {
+      state.customPublicUrl = val;
+      render();
+    };
+
+    window.copyJoinLink = function() {
+      const url = getJoinUrl();
+      const input = document.createElement('input');
+      input.value = url;
+      document.body.appendChild(input);
+      input.select();
+      try {
+        document.execCommand('copy');
+        showToast('Deel-link gekopieerd naar klembord! 📋');
+      } catch (e) {
+        showToast('Link: ' + url);
+      }
+      document.body.removeChild(input);
+    };
+
+    window.confirmReturnHome = function() {
+      if (!state.role) return;
+      cleanupNetwork();
+      state.role = null;
+      state.pin = null;
+      state.session = null;
+      state.players = [];
+      state.myPlayerId = null;
+      state.localAnswered = {};
+      document.getElementById('header-pin-pill').classList.add('hidden');
+      document.getElementById('header-pin-pill').classList.remove('flex');
+      render();
+    };
+
+    function cleanupNetwork() {
+      clearInterval(state.questionTimerInterval);
+      clearInterval(state.breakTimerInterval);
+      state.demoTimeouts.forEach(t => clearTimeout(t));
+      state.demoTimeouts = [];
+      if (state.hostConn) { try { state.hostConn.close(); } catch (e) {} state.hostConn = null; }
+      Object.values(state.connections).forEach(c => { try { c.close(); } catch (e) {} });
+      state.connections = {};
+      if (state.peer) { try { state.peer.destroy(); } catch (e) {} state.peer = null; }
+      state.peerStatus = 'idle';
+    }
+
+    // =========================================================================
+    // 5. LIVE SYNC ENGINE (PEERJS OVER INTERNET + BROADCASTCHANNEL LOKAAL)
+    // =========================================================================
+    function broadcastToAllStudents() {
+      if (state.role !== 'teacher' || !state.pin) return;
+      const payload = {
+        type: 'state_update',
+        pin: state.pin,
+        session: state.session,
+        players: state.players
+      };
+
+      // 1. Stuur naar alle verbonden smartphones via PeerJS
+      Object.values(state.connections).forEach(conn => {
+        if (conn && conn.open) {
+          try { conn.send(payload); } catch (e) {}
+        }
+      });
+
+      // 2. Stuur naar eventuele andere tabbladen op dezelfde computer
+      if (localChannel) {
+        try { localChannel.postMessage(payload); } catch (e) {}
+      }
+    }
+
+    function setupTeacherNetwork(pin) {
+      cleanupNetwork();
+      state.peerStatus = 'connecting';
+
+      // Luister ook op lokaal BroadcastChannel
+      if (localChannel) {
+        localChannel.onmessage = (ev) => handleTeacherIncomingData(ev.data, null);
+      }
+
+      if (typeof Peer === 'undefined') {
+        state.peerStatus = 'error';
+        render();
+        return;
+      }
+
+      const peerId = PEER_PREFIX + pin;
+      const peer = new Peer(peerId, { debug: 0 });
+      state.peer = peer;
+
+      peer.on('open', () => {
+        state.peerStatus = 'ready';
+        render();
+      });
+
+      peer.on('connection', (conn) => {
+        state.connections[conn.peer] = conn;
+        conn.on('open', () => {
+          conn.send({
+            type: 'state_update',
+            pin: state.pin,
+            session: state.session,
+            players: state.players
+          });
+        });
+        conn.on('data', (data) => handleTeacherIncomingData(data, conn));
+        conn.on('close', () => { delete state.connections[conn.peer]; });
+        conn.on('error', () => { delete state.connections[conn.peer]; });
+      });
+
+      peer.on('error', (err) => {
+        if (err.type === 'unavailable-id') {
+          // PIN bezet op server -> genereer automatisch een nieuwe
+          state.pin = String(Math.floor(100000 + Math.random() * 900000));
+          state.session.pin = state.pin;
+          document.getElementById('header-pin-val').textContent = state.pin;
+          setupTeacherNetwork(state.pin);
+        } else {
+          console.warn('PeerJS melding:', err);
+          state.peerStatus = 'error';
+          render();
+        }
+      });
+    }
+
+    function handleTeacherIncomingData(msg, conn) {
+      if (!msg || msg.pin !== state.pin || state.role !== 'teacher') return;
+
+      if (msg.type === 'ping_session') {
+        broadcastToAllStudents();
+        return;
+      }
+
+      if (msg.type === 'player_join') {
+        const pData = msg.player;
+        const existing = state.players.find(p => p.id === pData.id);
+        if (!existing) {
+          state.players.push({
+            id: pData.id,
+            pin: state.pin,
+            name: pData.name,
+            avatar: pData.avatar,
+            score: 0,
+            streak: 0,
+            correctCount: 0,
+            isDemo: false,
+            nameBonusGiven: false,
+            breakBonus: 0,
+            answers: {}
+          });
+          if (state.session?.phase === 'lobby') playSound('join');
+        }
+        broadcastToAllStudents();
+        render();
+        return;
+      }
+
+      if (msg.type === 'submit_answer') {
+        const { playerId, qIndex, choice, remainingMs, totalMs } = msg;
+        if (state.session?.phase === 'question' && state.session?.qIndex === qIndex) {
+          const p = state.players.find(x => x.id === playerId);
+          if (p && (!p.answers || p.answers[String(qIndex)] === undefined)) {
+            submitPlayerAnswer(playerId, qIndex, choice, remainingMs, totalMs);
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // 6. LEERKRACHT ACTIES
+    // =========================================================================
+    window.startAsTeacher = function() {
+      playSound('click');
+      state.role = 'teacher';
+      state.pin = String(Math.floor(100000 + Math.random() * 900000));
+      state.players = [];
+      state.session = {
+        pin: state.pin,
+        phase: 'lobby',
+        qIndex: 0,
+        roundId: 1,
+        questionStartTime: 0,
+        breakDone: false
+      };
+
+      document.getElementById('header-pin-pill').classList.remove('hidden');
+      document.getElementById('header-pin-pill').classList.add('flex');
+      document.getElementById('header-pin-val').textContent = state.pin;
+      document.getElementById('header-badge').textContent = 'Quizmaster';
+
+      setupTeacherNetwork(state.pin);
+      render();
+    };
+
+    window.addDemoTeams = function() {
+      playSound('join');
+      const demos = [
+        { id: 'demo_1', name: 'De Kerstelfjes', avatar: '🎄' },
+        { id: 'demo_2', name: "Rudolph's Crew", avatar: '🦌' },
+        { id: 'demo_3', name: 'Team Glühwein', avatar: '🎅' },
+        { id: 'demo_4', name: 'Sneeuwpoppen', avatar: '⛄' }
+      ];
+      for (const d of demos) {
+        if (!state.players.some(p => p.id === d.id)) {
+          state.players.push({
+            id: d.id,
+            pin: state.pin,
+            name: d.name,
+            avatar: d.avatar,
+            score: 0,
+            streak: 0,
+            correctCount: 0,
+            isDemo: true,
+            nameBonusGiven: false,
+            breakBonus: 0,
+            answers: {}
+          });
+        }
+      }
+      broadcastToAllStudents();
+      render();
+      showToast('4 Demo-teams toegevoegd! 🤖');
+    };
+
+    window.giveTeamNameBonus = function(playerId) {
+      const p = state.players.find(x => x.id === playerId);
+      if (!p || p.nameBonusGiven) return;
+      playSound('reveal');
+      p.score = (p.score || 0) + 250;
+      p.nameBonusGiven = true;
+      broadcastToAllStudents();
+      render();
+      showToast(`+250 bonuspunten voor ${p.name}! 🎉`);
+    };
+
+    window.startQuiz = function() {
+      if (state.players.length === 0) {
+        showToast('Voeg eerst teams toe (of klik op +4 Demo-teams)!');
+        return;
+      }
+      playSound('reveal');
+      state.session = { ...state.session, phase: 'round_intro', qIndex: 0, roundId: 1 };
+      broadcastToAllStudents();
+      render();
+    };
+
+    window.startCurrentQuestion = function() {
+      playSound('click');
+      const qIndex = state.session.qIndex;
+      const now = Date.now();
+      state.session = { ...state.session, phase: 'question', questionStartTime: now };
+      broadcastToAllStudents();
+      render();
+      startTeacherQuestionTimer();
+      scheduleDemoAnswers(qIndex, now);
+    };
+
+    function startTeacherQuestionTimer() {
+      clearInterval(state.questionTimerInterval);
+      const q = QUESTIONS[state.session.qIndex];
+      const totalMs = q.time * 1000;
+      const startTime = state.session.questionStartTime || Date.now();
+
+      state.questionTimerInterval = setInterval(() => {
+        const elapsed = Date.now() - startTime;
+        const remaining = Math.max(0, totalMs - elapsed);
+        const sec = Math.ceil(remaining / 1000);
+
+        const timerEl = document.getElementById('q-timer-num');
+        const barEl = document.getElementById('q-timer-bar');
+        if (timerEl) timerEl.textContent = sec;
+        if (barEl) barEl.style.width = ((remaining / totalMs) * 100) + '%';
+
+        if (sec <= 5 && sec > 0 && remaining % 1000 < 120) {
+          playSound('tick');
+        }
+        if (remaining <= 0) {
+          clearInterval(state.questionTimerInterval);
+          window.revealAnswer();
+        }
+      }, 100);
+    }
+
+    function scheduleDemoAnswers(qIndex, startTime) {
+      state.demoTimeouts.forEach(t => clearTimeout(t));
+      state.demoTimeouts = [];
+      const q = QUESTIONS[qIndex];
+      const totalMs = q.time * 1000;
+      const demoPlayers = state.players.filter(p => p.isDemo);
+
+      demoPlayers.forEach(dp => {
+        const delay = 1800 + Math.random() * Math.min(9000, totalMs - 2500);
+        const t = setTimeout(() => {
+          if (state.session?.phase !== 'question' || state.session?.qIndex !== qIndex) return;
+          const remainingMs = Math.max(0, totalMs - (Date.now() - startTime));
+          let choice;
+          if (q.type === 'number') {
+            choice = Math.round(241 + (Math.random() - 0.5) * 90);
+          } else {
+            const isSmart = Math.random() < 0.72;
+            choice = isSmart ? q.correct : Math.floor(Math.random() * q.options.length);
+          }
+          submitPlayerAnswer(dp.id, qIndex, choice, remainingMs, totalMs);
+        }, delay);
+        state.demoTimeouts.push(t);
+      });
+    }
+
+    function checkAllAnsweredTeacher() {
+      if (state.role === 'teacher' && state.session?.phase === 'question' && state.players.length > 0) {
+        const qKey = String(state.session.qIndex);
+        const answeredCount = state.players.filter(p => p.answers && p.answers[qKey] !== undefined).length;
+        if (answeredCount >= state.players.length) {
+          clearInterval(state.questionTimerInterval);
+          setTimeout(() => {
+            if (state.session?.phase === 'question') window.revealAnswer();
+          }, 600);
+        }
+      }
+    }
+
+    window.revealAnswer = function() {
+      clearInterval(state.questionTimerInterval);
+      state.demoTimeouts.forEach(t => clearTimeout(t));
+      state.demoTimeouts = [];
+      playSound('reveal');
+
+      const qKey = String(state.session.qIndex);
+      for (const p of state.players) {
+        if (!p.answers || p.answers[qKey] === undefined) {
+          p.streak = 0;
+          p.answers = { ...(p.answers || {}), [qKey]: { choice: null, points: 0, correct: false, streakBonus: 0 } };
+        }
+      }
+
+      state.session = { ...state.session, phase: 'reveal' };
+      broadcastToAllStudents();
+      render();
+    };
+
+    window.showLeaderboard = function() {
+      playSound('click');
+      state.session = { ...state.session, phase: 'leaderboard' };
+      broadcastToAllStudents();
+      render();
+    };
+
+    window.nextStepAfterLeaderboard = function() {
+      playSound('click');
+      const currentIdx = state.session.qIndex;
+
+      if (currentIdx === 11 && !state.session.breakDone) {
+        state.breakSecondsLeft = 600;
+        state.breakRunning = false;
+        state.session = { ...state.session, phase: 'break', breakDone: true };
+        broadcastToAllStudents();
+        render();
+        return;
+      }
+
+      if (currentIdx >= QUESTIONS.length - 1) {
+        playSound('fanfare');
+        launchConfetti();
+        state.session = { ...state.session, phase: 'podium' };
+        broadcastToAllStudents();
+        render();
+        return;
+      }
+
+      const nextIdx = currentIdx + 1;
+      const prevRound = QUESTIONS[currentIdx].round;
+      const nextRound = QUESTIONS[nextIdx].round;
+
+      if (nextRound !== prevRound) {
+        state.session = { ...state.session, phase: 'round_intro', qIndex: nextIdx, roundId: nextRound };
+        broadcastToAllStudents();
+        render();
+      } else {
+        state.session = { ...state.session, qIndex: nextIdx };
+        window.startCurrentQuestion();
+      }
+    };
+
+    window.setBreakDuration = function(mins) {
+      clearInterval(state.breakTimerInterval);
+      state.breakRunning = false;
+      state.breakSecondsLeft = mins * 60;
+      render();
+    };
+
+    window.toggleBreakTimer = function() {
+      if (state.breakRunning) {
+        clearInterval(state.breakTimerInterval);
+        state.breakRunning = false;
+      } else {
+        state.breakRunning = true;
+        state.breakTimerInterval = setInterval(() => {
+          if (state.breakSecondsLeft > 0) {
+            state.breakSecondsLeft--;
+            const el = document.getElementById('break-timer-display');
+            if (el) el.textContent = formatTime(state.breakSecondsLeft);
+          } else {
+            clearInterval(state.breakTimerInterval);
+            state.breakRunning = false;
+            playSound('fanfare');
+            showToast('Tijd om! Handen los voor de 5-secondentest! 🎄');
+          }
+        }, 1000);
+      }
+      render();
+    };
+
+    window.giveBreakBonus = function(playerId, amount) {
+      const p = state.players.find(x => x.id === playerId);
+      if (!p) return;
+      playSound('reveal');
+      const prevBonus = p.breakBonus || 0;
+      const diff = amount - prevBonus;
+      p.score = (p.score || 0) + diff;
+      p.breakBonus = amount;
+      broadcastToAllStudents();
+      render();
+      showToast(`${p.name}: +${amount} punten voor de Menselijke Kerstboom!`);
+    };
+
+    window.endBreakAndContinue = function() {
+      clearInterval(state.breakTimerInterval);
+      state.breakRunning = false;
+      playSound('click');
+      state.session = { ...state.session, phase: 'round_intro', qIndex: 12, roundId: 4 };
+      broadcastToAllStudents();
+      render();
+    };
+
+    function formatTime(sec) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function submitPlayerAnswer(playerId, qIndex, choice, remainingMs, totalMs) {
+      const p = state.players.find(x => x.id === playerId);
+      if (!p) return;
+      const q = QUESTIONS[qIndex];
+      const qKey = String(qIndex);
+
+      let correct = false;
+      let basePoints = 0;
+      let streakBonus = 0;
+      let newStreak = 0;
+
+      if (q.type === 'number') {
+        const diff = Math.abs(choice - q.correctNumber);
+        basePoints = Math.max(0, Math.round(1000 - diff * 8));
+        correct = diff <= 15;
+        newStreak = correct ? (p.streak || 0) + 1 : 0;
+      } else {
+        correct = (choice === q.correct);
+        if (correct) {
+          basePoints = Math.round(500 + 500 * (remainingMs / totalMs));
+          newStreak = (p.streak || 0) + 1;
+          if (newStreak >= 2) {
+            streakBonus = Math.min(300, (newStreak - 1) * 100);
+          }
+        } else {
+          newStreak = 0;
+        }
+      }
+
+      const totalEarned = basePoints + streakBonus;
+      p.score = (p.score || 0) + totalEarned;
+      p.streak = newStreak;
+      p.correctCount = (p.correctCount || 0) + (correct ? 1 : 0);
+      p.answers = {
+        ...(p.answers || {}),
+        [qKey]: {
+          choice,
+          remainingMs,
+          points: totalEarned,
+          basePoints,
+          streakBonus,
+          correct,
+          submittedAt: Date.now()
+        }
+      };
+
+      broadcastToAllStudents();
+      checkAllAnsweredTeacher();
+      render();
+    }
+
+    // =========================================================================
+    // 7. LEERLING ACTIES & VERBINDING (SMARTPHONE)
+    // =========================================================================
+    window.openStudentJoin = function(prefillPin = '') {
+      playSound('click');
+      state.role = 'student';
+      state.pin = prefillPin || '';
+      document.getElementById('header-badge').textContent = 'Team';
+      render();
+    };
+
+    window.selectAvatar = function(av) {
+      state.selectedAvatar = av;
+      render();
+    };
+
+    function sendToTeacher(payload) {
+      if (state.hostConn && state.hostConn.open) {
+        try { state.hostConn.send(payload); } catch (e) {}
+      }
+      if (localChannel) {
+        try { localChannel.postMessage(payload); } catch (e) {}
+      }
+    }
+
+    function applyIncomingStateForStudent(msg) {
+      if (!msg || msg.type !== 'state_update' || msg.pin !== state.pin) return;
+      const prevPhase = state.session?.phase;
+      state.session = msg.session;
+      state.players = msg.players || [];
+
+      if (state.joining) {
+        state.joining = false;
+        playSound('join');
+        document.getElementById('header-pin-pill').classList.remove('hidden');
+        document.getElementById('header-pin-pill').classList.add('flex');
+        document.getElementById('header-pin-val').textContent = state.pin;
+      }
+
+      if (state.session?.phase === 'podium' && prevPhase !== 'podium') {
+        playSound('fanfare');
+        launchConfetti();
+      }
+      render();
+    }
+
+    function connectStudentToHost(pinInput, isReconnect = false) {
+      if (!isReconnect) {
+        state.joining = true;
+        render();
+      }
+
+      // 1. Luister lokaal (als leerling in tweede browsertab op zelfde laptop meespeelt)
+      if (localChannel) {
+        localChannel.onmessage = (ev) => {
+          applyIncomingStateForStudent(ev.data);
+        };
+        localChannel.postMessage({
+          type: 'player_join',
+          pin: pinInput,
+          player: { id: state.myPlayerId, pin: pinInput, name: state.myName, avatar: state.selectedAvatar }
+        });
+      }
+
+      // 2. Verbind over internet via PeerJS naar het digibord
+      if (typeof Peer === 'undefined') {
+        if (!isReconnect) {
+          state.joining = false;
+          showToast('Kan verbindingsmodule niet laden. Controleer je internet!');
+          render();
+        }
+        return;
+      }
+
+      if (state.peer) { try { state.peer.destroy(); } catch (e) {} }
+      const peer = new Peer({ debug: 0 });
+      state.peer = peer;
+
+      const failTimer = setTimeout(() => {
+        if (state.joining) {
+          state.joining = false;
+          state.myPlayerId = null;
+          showToast('Spelcode niet gevonden! Controleer de 6 cijfers op het digibord.');
+          render();
+        }
+      }, 8000);
+
+      peer.on('open', () => {
+        const conn = peer.connect(PEER_PREFIX + pinInput, { reliable: true });
+        state.hostConn = conn;
+
+        conn.on('open', () => {
+          clearTimeout(failTimer);
+          conn.send({
+            type: 'player_join',
+            pin: pinInput,
+            player: { id: state.myPlayerId, pin: pinInput, name: state.myName, avatar: state.selectedAvatar }
+          });
+        });
+
+        conn.on('data', (msg) => {
+          clearTimeout(failTimer);
+          applyIncomingStateForStudent(msg);
+        });
+
+        conn.on('close', () => {
+          state.hostConn = null;
+        });
+
+        conn.on('error', () => {
+          clearTimeout(failTimer);
+          if (state.joining) {
+            state.joining = false;
+            state.myPlayerId = null;
+            showToast('Verbinding met digibord mislukt. Probeer opnieuw!');
+            render();
+          }
+        });
+      });
+
+      peer.on('error', () => {
+        clearTimeout(failTimer);
+        if (state.joining) {
+          state.joining = false;
+          state.myPlayerId = null;
+          showToast('Spelcode niet gevonden op het netwerk!');
+          render();
+        }
+      });
+    }
+
+    // Automatisch herverbinden als smartphone-scherm even uitstond
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && state.role === 'student' && state.myPlayerId && state.pin) {
+        if (!state.hostConn || !state.hostConn.open) {
+          connectStudentToHost(state.pin, true);
+        }
+      }
+    });
+
+    window.joinGameAsStudent = function(e) {
+      e.preventDefault();
+      const pinInput = document.getElementById('student-pin').value.trim();
+      const nameInput = document.getElementById('student-name').value.trim();
+
+      if (!/^\d{6}$/.test(pinInput)) {
+        showToast('Vul een geldige 6-cijferige spelcode in!');
+        return;
+      }
+      if (nameInput.length < 2) {
+        showToast('Vul een leuke teamnaam in!');
+        return;
+      }
+
+      state.pin = pinInput;
+      state.myName = nameInput;
+      state.myPlayerId = 'p_' + Math.random().toString(36).slice(2, 10);
+      state.localAnswered = {};
+
+      connectStudentToHost(pinInput, false);
+    };
+
+    window.handleStudentAnswer = function(choice) {
+      if (!state.session || state.session.phase !== 'question') return;
+      const qIndex = state.session.qIndex;
+      if (state.localAnswered[qIndex] !== undefined) return;
+
+      const q = QUESTIONS[qIndex];
+      const totalMs = q.time * 1000;
+      const elapsed = Date.now() - (state.session.questionStartTime || Date.now());
+      const remainingMs = Math.max(0, totalMs - elapsed);
+
+      state.localAnswered[qIndex] = choice;
+      playSound('click');
+      render();
+
+      sendToTeacher({
+        type: 'submit_answer',
+        pin: state.pin,
+        playerId: state.myPlayerId,
+        qIndex,
+        choice,
+        remainingMs,
+        totalMs
+      });
+    };
+
+    window.handleStudentNumberSubmit = function(e) {
+      e.preventDefault();
+      const val = parseInt(document.getElementById('student-number-input').value, 10);
+      if (isNaN(val) || val < 0) {
+        showToast('Vul een geldig getal in seconden in!');
+        return;
+      }
+      window.handleStudentAnswer(val);
+    };
+
+    // =========================================================================
+    // 8. RENDERING (ALLE SCHERMEN)
+    // =========================================================================
+    function getSortedPlayers() {
+      return [...state.players].sort((a, b) => (b.score || 0) - (a.score || 0));
+    }
+
+    function render() {
+      const app = document.getElementById('app');
+      if (!state.role) {
+        app.innerHTML = renderLanding();
+        return;
+      }
+      if (state.role === 'teacher') {
+        renderTeacher(app);
+      } else {
+        renderStudent(app);
+      }
+    }
+
+    function renderLanding() {
+      return `
+        <div class="animate-pop max-w-3xl mx-auto text-center py-6">
+          <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-400/15 border border-amber-300/30 text-amber-300 text-sm font-bold uppercase tracking-wider mb-6">
+            <span>✨</span> Kerstspecial • 25 Vragen • Actieve Pauze
+          </div>
+          <h1 class="text-5xl sm:text-7xl font-extrabold tracking-tight text-white mb-5 leading-tight">
+            De Grote <span class="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400">Kerstquiz</span>
+          </h1>
+          <p class="text-lg sm:text-xl text-emerald-100/80 max-w-xl mx-auto mb-10">
+            Films, viral hits, bizarre kerstweetjes en een chaotisch tussenspel. Speel live mee op het digibord en via smartphones!
+          </p>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-5 max-w-2xl mx-auto">
+            <button onclick="startAsTeacher()" class="group glass-card hover:bg-white/15 p-8 rounded-3xl text-left transition-all duration-200 hover:-translate-y-1 border-2 border-amber-400/40 hover:border-amber-300">
+              <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-emerald-950 flex items-center justify-center text-2xl mb-5 shadow-lg group-hover:scale-110 transition">
+                <i class="fa-solid fa-chalkboard-user"></i>
+              </div>
+              <h2 class="text-2xl font-extrabold text-white mb-2">Leerkracht / Quizmaster</h2>
+              <p class="text-emerald-100/75 text-sm">Start een nieuwe live sessie op het digibord met QR-code, timer en tussenstanden.</p>
+            </button>
+
+            <button onclick="openStudentJoin()" class="group glass-card hover:bg-white/15 p-8 rounded-3xl text-left transition-all duration-200 hover:-translate-y-1 border-2 border-emerald-400/30 hover:border-emerald-300">
+              <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 text-emerald-950 flex items-center justify-center text-2xl mb-5 shadow-lg group-hover:scale-110 transition">
+                <i class="fa-solid fa-mobile-screen-button"></i>
+              </div>
+              <h2 class="text-2xl font-extrabold text-white mb-2">Leerling / Team</h2>
+              <p class="text-emerald-100/75 text-sm">Doe mee met de 6-cijferige spelcode van het digibord en scoor snelheidspunten!</p>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTeacher(app) {
+      const phase = state.session?.phase || 'lobby';
+      if (phase === 'lobby') {
+        app.innerHTML = renderTeacherLobby();
+        const qrEl = document.getElementById('qr-container');
+        if (qrEl && typeof QRCode !== 'undefined') {
+          qrEl.innerHTML = '';
+          new QRCode(qrEl, { text: getJoinUrl(), width: 180, height: 180, colorDark: "#0A1D16", colorLight: "#FFFFFF" });
+        }
+      } else if (phase === 'round_intro') {
+        app.innerHTML = renderTeacherRoundIntro();
+      } else if (phase === 'question') {
+        app.innerHTML = renderTeacherQuestion();
+      } else if (phase === 'reveal') {
+        app.innerHTML = renderTeacherReveal();
+      } else if (phase === 'leaderboard') {
+        app.innerHTML = renderTeacherLeaderboard();
+      } else if (phase === 'break') {
+        app.innerHTML = renderTeacherBreak();
+      } else if (phase === 'podium') {
+        app.innerHTML = renderTeacherPodium();
+      }
+    }
+
+    function renderTeacherLobby() {
+      const showLocalHint = isLocalOrSandboxEnv() && !state.customPublicUrl;
+      const statusBadge = state.peerStatus === 'ready'
+        ? `<span class="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300 bg-emerald-500/15 px-3 py-1 rounded-full mb-3"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> Live klaar voor smartphones</span>`
+        : state.peerStatus === 'connecting'
+          ? `<span class="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300 bg-amber-500/15 px-3 py-1 rounded-full mb-3"><i class="fa-solid fa-spinner fa-spin"></i> Live verbinding openen...</span>`
+          : `<span class="inline-flex items-center gap-1.5 text-xs font-bold text-rose-300 bg-rose-500/15 px-3 py-1 rounded-full mb-3">⚠️ Alleen lokale tab-modus</span>`;
+
+      const playersHtml = state.players.length === 0
+        ? `<div class="col-span-full py-10 text-center text-emerald-200/60 text-lg">Wachten op teams... Scan de QR-code of gebruik de spelcode!</div>`
+        : state.players.map(p => `
+            <div class="animate-pop glass-card rounded-2xl p-4 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="text-3xl">${p.avatar}</span>
+                <div class="truncate">
+                  <div class="font-bold text-lg text-white truncate">${escapeHtml(p.name)}</div>
+                  ${p.score > 0 ? `<div class="text-xs font-bold text-amber-300">+${p.score} bonuspt</div>` : ''}
+                </div>
+              </div>
+              <button onclick="giveTeamNameBonus('${p.id}')" ${p.nameBonusGiven ? 'disabled' : ''}
+                class="shrink-0 text-xs font-bold px-3 py-1.5 rounded-xl transition ${p.nameBonusGiven ? 'bg-emerald-500/20 text-emerald-300 cursor-default' : 'bg-amber-400/20 hover:bg-amber-400 text-amber-300 hover:text-emerald-950'}">
+                ${p.nameBonusGiven ? '✓ +250' : '+250 Naam'}
+              </button>
+            </div>
+          `).join('');
+
+      return `
+        <div class="animate-pop space-y-5">
+          ${showLocalHint ? `
+            <div class="glass-card rounded-2xl p-4 border border-amber-400/50 bg-amber-500/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-sm">
+              <div class="text-amber-100">
+                <b class="text-amber-300"><i class="fa-solid fa-circle-info mr-1"></i> Tip voor gebruik met smartphones in de klas:</b>
+                Omdat deze pagina nu vanuit een privé-omgeving of lokaal bestand draait, kunnen smartphones de QR-code nog niet openen. Zet dit HTML-bestand gratis online (bijv. sleep het naar <b>app.netlify.com/drop</b> of <b>tiiny.host</b>) of plak hieronder jouw publieke link:
+              </div>
+              <input type="url" placeholder="Plak publieke URL (https://...)" value="${escapeHtml(state.customPublicUrl)}" onchange="updateCustomUrl(this.value)"
+                class="w-full sm:w-64 shrink-0 px-3 py-2 rounded-xl bg-black/30 border border-amber-300/40 text-white text-xs focus:outline-none focus:border-amber-300">
+            </div>
+          ` : ''}
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+            <div class="lg:col-span-5 glass-card rounded-3xl p-6 sm:p-8 flex flex-col items-center justify-center text-center">
+              ${statusBadge}
+              <span class="text-xs font-bold uppercase tracking-widest text-amber-300 mb-2">Scan om mee te spelen</span>
+              <div id="qr-container" class="bg-white p-3 rounded-2xl shadow-xl mb-4"></div>
+              <div class="text-sm text-emerald-200/80 mb-1">Of voer deze spelcode in:</div>
+              <div class="font-display text-5xl sm:text-6xl font-black tracking-[0.18em] text-amber-300 mb-4">${state.pin}</div>
+              <button onclick="copyJoinLink()" class="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-bold flex items-center justify-center gap-2 transition">
+                <i class="fa-solid fa-link"></i> Kopieer deel-link voor leerlingen
+              </button>
+            </div>
+
+            <div class="lg:col-span-7 glass-card rounded-3xl p-6 sm:p-8 flex flex-col justify-between">
+              <div>
+                <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+                  <h2 class="text-2xl sm:text-3xl font-extrabold flex items-center gap-3">
+                    <span>Aangemelde Teams</span>
+                    <span class="px-3 py-1 rounded-full bg-amber-400 text-emerald-950 text-lg">${state.players.length}</span>
+                  </h2>
+                  <button onclick="addDemoTeams()" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-bold text-emerald-200 transition">
+                    <i class="fa-solid fa-robot mr-1.5"></i> +4 Demo-teams (Testmodus)
+                  </button>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[300px] overflow-y-auto pr-1">
+                  ${playersHtml}
+                </div>
+              </div>
+
+              <div class="mt-6 pt-5 border-t border-white/10 flex flex-wrap items-center justify-between gap-4">
+                <div class="text-sm text-emerald-200/75">
+                  <i class="fa-solid fa-star text-amber-300 mr-1"></i> Tip: Geef het grappigste team +250 bonuspunten!
+                </div>
+                <button onclick="startQuiz()" class="pulse-gold px-8 py-4 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-emerald-950 font-display font-extrabold text-xl shadow-xl transition transform hover:scale-105">
+                  Start Quiz <i class="fa-solid fa-play ml-2"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTeacherRoundIntro() {
+      const round = ROUNDS.find(r => r.id === state.session.roundId) || ROUNDS[0];
+      return `
+        <div class="animate-pop max-w-3xl mx-auto text-center py-10">
+          <div class="inline-flex items-center justify-center w-28 h-28 rounded-3xl bg-gradient-to-br ${round.color} text-6xl shadow-2xl mb-6">
+            ${round.icon}
+          </div>
+          <h1 class="text-4xl sm:text-6xl font-extrabold text-white mb-4">${round.title}</h1>
+          <p class="text-xl sm:text-2xl text-emerald-100/80 mb-10">${round.subtitle}</p>
+          <button onclick="startCurrentQuestion()" class="px-10 py-4 rounded-2xl bg-amber-400 hover:bg-amber-300 text-emerald-950 font-display font-extrabold text-2xl shadow-2xl transition transform hover:scale-105">
+            Toon Vraag ${state.session.qIndex + 1} <i class="fa-solid fa-arrow-right ml-2"></i>
+          </button>
+        </div>
+      `;
+    }
+
+    function renderTeacherQuestion() {
+      const qIndex = state.session.qIndex;
+      const q = QUESTIONS[qIndex];
+      const qKey = String(qIndex);
+      const answeredCount = state.players.filter(p => p.answers && p.answers[qKey] !== undefined).length;
+      const totalPlayers = state.players.length;
+      const round = ROUNDS.find(r => r.id === q.round);
+
+      let optionsHtml = '';
+      if (q.type === 'number') {
+        optionsHtml = `
+          <div class="glass-card rounded-3xl p-8 text-center max-w-2xl mx-auto">
+            <div class="text-5xl mb-3">⏱️</div>
+            <div class="text-2xl font-bold text-amber-300">Typ jullie schatting in seconden op je smartphone!</div>
+          </div>
+        `;
+      } else {
+        optionsHtml = `
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+            ${q.options.map((opt, idx) => {
+              const st = q.type === 'tf' ? (idx === 0 ? KAHOOT_STYLES[3] : KAHOOT_STYLES[0]) : KAHOOT_STYLES[idx];
+              return `
+                <div class="${st.bg} rounded-2xl p-5 sm:p-7 flex items-center gap-4 text-white shadow-lg">
+                  <span class="w-12 h-12 shrink-0 rounded-xl bg-black/20 flex items-center justify-center text-2xl font-black">${st.icon}</span>
+                  <span class="font-display font-extrabold text-xl sm:text-2xl leading-snug">${escapeHtml(opt)}</span>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="animate-pop space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+              <span class="px-3.5 py-1.5 rounded-xl bg-white/10 font-bold text-amber-300 text-sm">${round ? round.title : ''}</span>
+              <span class="font-bold text-emerald-200">Vraag ${qIndex + 1} / ${QUESTIONS.length}</span>
+            </div>
+
+            <div class="flex items-center gap-4">
+              <div class="px-4 py-2 rounded-xl bg-white/10 font-bold text-lg">
+                <i class="fa-solid fa-check-to-slot text-emerald-400 mr-2"></i>
+                <span class="text-white">${answeredCount}</span> / ${totalPlayers} geantwoord
+              </div>
+              <button onclick="revealAnswer()" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm transition">
+                Stop & Toon Resultaat
+              </button>
+            </div>
+          </div>
+
+          <div class="w-full h-3 bg-white/10 rounded-full overflow-hidden">
+            <div id="q-timer-bar" class="h-full bg-gradient-to-r from-amber-400 to-rose-500 transition-all duration-100" style="width: 100%;"></div>
+          </div>
+
+          <div class="glass-card rounded-3xl p-6 sm:p-10 flex flex-col sm:flex-row items-center justify-between gap-6">
+            <div class="flex-1 text-center sm:text-left">
+              ${q.emoji ? `<div class="text-6xl sm:text-7xl mb-4 tracking-widest">${q.emoji}</div>` : ''}
+              <h2 class="text-2xl sm:text-4xl font-extrabold text-white leading-tight">${escapeHtml(q.question)}</h2>
+            </div>
+            <div class="w-24 h-24 shrink-0 rounded-full bg-amber-400 text-emerald-950 flex items-center justify-center font-display text-4xl font-black shadow-2xl border-4 border-white/30">
+              <span id="q-timer-num">${q.time}</span>
+            </div>
+          </div>
+
+          ${optionsHtml}
+        </div>
+      `;
+    }
+
+    function renderTeacherReveal() {
+      const qIndex = state.session.qIndex;
+      const q = QUESTIONS[qIndex];
+      const qKey = String(qIndex);
+
+      const correctAnswers = state.players
+        .map(p => ({ p, ans: p.answers?.[qKey] }))
+        .filter(x => x.ans && x.ans.correct)
+        .sort((a, b) => (b.ans.remainingMs || 0) - (a.ans.remainingMs || 0));
+      const fastest = correctAnswers[0];
+
+      let resultBody = '';
+      if (q.type === 'number') {
+        const guesses = state.players
+          .map(p => ({ p, guess: p.answers?.[qKey]?.choice, pts: p.answers?.[qKey]?.points || 0 }))
+          .filter(x => x.guess !== null && x.guess !== undefined)
+          .sort((a, b) => Math.abs(a.guess - q.correctNumber) - Math.abs(b.guess - q.correctNumber));
+
+        resultBody = `
+          <div class="glass-card rounded-3xl p-6 sm:p-8">
+            <div class="text-center mb-6">
+              <div class="text-sm uppercase tracking-widest text-emerald-300 font-bold">Het juiste antwoord is</div>
+              <div class="font-display text-6xl font-black text-amber-300 my-2">${q.correctNumber} seconden</div>
+              <p class="text-emerald-100/80">${escapeHtml(q.explanation)}</p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              ${guesses.map((g, i) => `
+                <div class="flex items-center justify-between p-4 rounded-2xl ${i === 0 ? 'bg-amber-400/20 border border-amber-300' : 'bg-white/5'}">
+                  <div class="flex items-center gap-3">
+                    <span class="font-bold text-amber-300">#${i + 1}</span>
+                    <span class="text-2xl">${g.p.avatar}</span>
+                    <span class="font-bold">${escapeHtml(g.p.name)}</span>
+                  </div>
+                  <div class="text-right">
+                    <div class="font-display font-extrabold text-xl">${g.guess} sec</div>
+                    <div class="text-xs text-emerald-300">+${g.pts} pt (verschil: ${Math.abs(g.guess - q.correctNumber)})</div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      } else {
+        const counts = q.options.map((_, idx) =>
+          state.players.filter(p => p.answers?.[qKey]?.choice === idx).length
+        );
+        const maxCount = Math.max(1, ...counts);
+
+        resultBody = `
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            ${q.options.map((opt, idx) => {
+              const isCorrect = idx === q.correct;
+              const count = counts[idx];
+              const pct = Math.round((count / maxCount) * 100);
+              const st = q.type === 'tf' ? (idx === 0 ? KAHOOT_STYLES[3] : KAHOOT_STYLES[0]) : KAHOOT_STYLES[idx];
+              return `
+                <div class="rounded-2xl p-5 border-2 transition ${isCorrect ? 'bg-emerald-600/35 border-emerald-400 scale-[1.02] shadow-xl' : 'bg-white/5 border-white/10 opacity-60'}">
+                  <div class="flex items-center justify-between gap-3 mb-3">
+                    <div class="flex items-center gap-3">
+                      <span class="w-9 h-9 rounded-lg ${st.bg} flex items-center justify-center font-bold">${st.icon}</span>
+                      <span class="font-bold text-lg sm:text-xl">${escapeHtml(opt)}</span>
+                    </div>
+                    <span class="font-display font-black text-2xl ${isCorrect ? 'text-emerald-300' : 'text-white/70'}">
+                      ${isCorrect ? '✓ ' : ''}${count}
+                    </span>
+                  </div>
+                  <div class="w-full h-3 bg-black/30 rounded-full overflow-hidden">
+                    <div class="h-full ${isCorrect ? 'bg-emerald-400' : 'bg-white/40'} rounded-full transition-all duration-500" style="width: ${pct}%"></div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="animate-pop space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <span class="text-xs font-bold uppercase tracking-widest text-amber-300">Antwoord Vraag ${qIndex + 1}</span>
+              <h2 class="text-2xl sm:text-3xl font-extrabold text-white">${escapeHtml(q.question)}</h2>
+            </div>
+            <button onclick="showLeaderboard()" class="px-7 py-3.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-emerald-950 font-display font-extrabold text-lg shadow-xl transition">
+              Bekijk Tussenstand <i class="fa-solid fa-arrow-right ml-2"></i>
+            </button>
+          </div>
+
+          ${q.type !== 'number' ? `
+            <div class="glass-card rounded-2xl p-5 border-l-4 border-emerald-400 flex flex-wrap items-center justify-between gap-4">
+              <div class="text-lg text-emerald-100"><i class="fa-solid fa-lightbulb text-amber-300 mr-2"></i>${escapeHtml(q.explanation)}</div>
+              ${fastest ? `
+                <div class="px-4 py-2 rounded-xl bg-amber-400/20 border border-amber-300/40 text-amber-200 text-sm font-bold">
+                  ⚡ Snelste juiste antwoord: ${fastest.p.avatar} ${escapeHtml(fastest.p.name)} (+${fastest.ans.points} pt)
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
+
+          ${resultBody}
+        </div>
+      `;
+    }
+
+    function renderTeacherLeaderboard() {
+      const sorted = getSortedPlayers();
+      const qIndex = state.session.qIndex;
+      const qKey = String(qIndex);
+      const isBeforeBreak = qIndex === 11 && !state.session.breakDone;
+      const isLast = qIndex >= QUESTIONS.length - 1;
+      const nextLabel = isBeforeBreak ? 'Naar Actieve Pauze 🎄' : (isLast ? 'Toon Eindpodium 🏆' : 'Volgende Vraag →');
+
+      return `
+        <div class="animate-pop max-w-4xl mx-auto space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <span class="text-xs font-bold uppercase tracking-widest text-amber-300">Na vraag ${qIndex + 1} van ${QUESTIONS.length}</span>
+              <h2 class="text-3xl sm:text-4xl font-extrabold text-white">Tussenstand</h2>
+            </div>
+            <button onclick="nextStepAfterLeaderboard()" class="px-7 py-3.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-emerald-950 font-display font-extrabold text-lg shadow-xl transition">
+              ${nextLabel}
+            </button>
+          </div>
+
+          <div class="space-y-3">
+            ${sorted.map((p, idx) => {
+              const earned = p.answers?.[qKey]?.points || 0;
+              const rankBadge = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+              return `
+                <div class="glass-card rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-4 ${idx === 0 ? 'border-amber-400/60 bg-amber-400/10' : ''}">
+                  <div class="flex items-center gap-4 min-w-0">
+                    <span class="w-10 text-center font-display font-black text-2xl">${rankBadge}</span>
+                    <span class="text-3xl">${p.avatar}</span>
+                    <div class="truncate">
+                      <div class="font-display font-extrabold text-xl text-white truncate">${escapeHtml(p.name)}</div>
+                      ${p.streak >= 2 ? `<span class="text-xs font-bold text-orange-300">🔥 ${p.streak} op een rij!</span>` : ''}
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-4 shrink-0">
+                    ${earned > 0 ? `<span class="px-3 py-1 rounded-full bg-emerald-500/25 text-emerald-300 font-bold text-sm">+${earned}</span>` : ''}
+                    <span class="font-display font-black text-2xl sm:text-3xl text-amber-300">${p.score || 0}</span>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTeacherBreak() {
+      return `
+        <div class="animate-pop space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <span class="text-xs font-bold uppercase tracking-widest text-amber-300">Actieve Pauze (Na Ronde 2)</span>
+              <h2 class="text-3xl sm:text-5xl font-extrabold text-white">Tussenspel: Menselijke Kerstboom 🎄</h2>
+            </div>
+            <button onclick="endBreakAndContinue()" class="px-7 py-3.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-emerald-950 font-display font-extrabold text-lg shadow-xl transition">
+              Verder naar Ronde 4 →
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div class="lg:col-span-6 glass-card rounded-3xl p-6 sm:p-8 flex flex-col justify-between text-center">
+              <div>
+                <p class="text-xl font-bold text-emerald-100 mb-6">
+                  Versier één teamlid inclusief piek op het hoofd!
+                </p>
+                <div class="grid grid-cols-3 gap-3 text-sm mb-8">
+                  <div class="bg-white/5 rounded-2xl p-3"><b class="text-amber-300 block text-lg">1.</b> Kies jullie 'boom'</div>
+                  <div class="bg-white/5 rounded-2xl p-3"><b class="text-amber-300 block text-lg">2.</b> Wikkel & versier</div>
+                  <div class="bg-white/5 rounded-2xl p-3"><b class="text-amber-300 block text-lg">3.</b> 5-secondentest!</div>
+                </div>
+              </div>
+
+              <div>
+                <div id="break-timer-display" class="font-display text-7xl sm:text-8xl font-black text-amber-300 tracking-wider mb-6">
+                  ${formatTime(state.breakSecondsLeft)}
+                </div>
+                <div class="flex flex-wrap justify-center gap-3">
+                  <button onclick="toggleBreakTimer()" class="px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-extrabold transition">
+                    <i class="fa-solid ${state.breakRunning ? 'fa-pause' : 'fa-play'} mr-2"></i>${state.breakRunning ? 'Pauzeer' : 'Start Timer'}
+                  </button>
+                  <button onclick="setBreakDuration(5)" class="px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 font-bold text-sm transition">5 min</button>
+                  <button onclick="setBreakDuration(10)" class="px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 font-bold text-sm transition">10 min</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="lg:col-span-6 glass-card rounded-3xl p-6 sm:p-8">
+              <h3 class="text-xl font-extrabold text-white mb-4">Bonuspunten toekennen</h3>
+              <div class="space-y-3 max-h-[360px] overflow-y-auto pr-1">
+                ${state.players.map(p => `
+                  <div class="bg-white/5 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2.5 font-bold">
+                      <span class="text-2xl">${p.avatar}</span>
+                      <span>${escapeHtml(p.name)}</span>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                      <button onclick="giveBreakBonus('${p.id}', 1500)" class="px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${p.breakBonus === 1500 ? 'bg-amber-400 text-emerald-950' : 'bg-white/10 hover:bg-amber-400/30'}">🥇 +1500</button>
+                      <button onclick="giveBreakBonus('${p.id}', 1000)" class="px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${p.breakBonus === 1000 ? 'bg-slate-200 text-slate-900' : 'bg-white/10 hover:bg-white/25'}">🥈 +1000</button>
+                      <button onclick="giveBreakBonus('${p.id}', 500)" class="px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${p.breakBonus === 500 ? 'bg-emerald-400 text-emerald-950' : 'bg-white/10 hover:bg-emerald-400/30'}">🎄 +500</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTeacherPodium() {
+      const sorted = getSortedPlayers();
+      const first = sorted[0];
+      const second = sorted[1];
+      const third = sorted[2];
+
+      return `
+        <div class="animate-pop max-w-4xl mx-auto text-center space-y-8 py-4">
+          <div>
+            <span class="text-sm font-bold uppercase tracking-widest text-amber-300">De Uitslag</span>
+            <h1 class="text-4xl sm:text-6xl font-extrabold text-white mt-1">Eindpodium 🏆</h1>
+          </div>
+
+          <div class="grid grid-cols-3 gap-3 sm:gap-6 items-end max-w-2xl mx-auto pt-4">
+            <div class="flex flex-col items-center">
+              ${second ? `
+                <div class="text-4xl sm:text-5xl mb-2">${second.avatar}</div>
+                <div class="font-bold text-sm sm:text-lg truncate max-w-full mb-2">${escapeHtml(second.name)}</div>
+                <div class="w-full h-32 sm:h-40 rounded-t-3xl bg-gradient-to-b from-slate-300 to-slate-500 text-slate-950 flex flex-col items-center justify-center p-3 shadow-2xl">
+                  <span class="text-3xl font-black">2</span>
+                  <span class="font-bold text-sm sm:text-base">${second.score} pt</span>
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="flex flex-col items-center">
+              ${first ? `
+                <div class="text-5xl sm:text-6xl mb-2 animate-bounce">${first.avatar}</div>
+                <div class="font-extrabold text-base sm:text-xl text-amber-300 truncate max-w-full mb-2">${escapeHtml(first.name)}</div>
+                <div class="w-full h-44 sm:h-52 rounded-t-3xl bg-gradient-to-b from-amber-300 to-amber-500 text-emerald-950 flex flex-col items-center justify-center p-3 shadow-2xl">
+                  <span class="text-4xl font-black">1</span>
+                  <span class="font-extrabold text-base sm:text-xl">${first.score} pt</span>
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="flex flex-col items-center">
+              ${third ? `
+                <div class="text-4xl sm:text-5xl mb-2">${third.avatar}</div>
+                <div class="font-bold text-sm sm:text-lg truncate max-w-full mb-2">${escapeHtml(third.name)}</div>
+                <div class="w-full h-24 sm:h-32 rounded-t-3xl bg-gradient-to-b from-amber-600 to-amber-800 text-white flex flex-col items-center justify-center p-3 shadow-2xl">
+                  <span class="text-3xl font-black">3</span>
+                  <span class="font-bold text-sm sm:text-base">${third.score} pt</span>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+
+          <div class="glass-card rounded-3xl p-6 text-left space-y-2.5">
+            <h3 class="font-bold text-amber-300 text-sm uppercase tracking-wider mb-3">Volledige Eindstand</h3>
+            ${sorted.map((p, i) => `
+              <div class="flex items-center justify-between py-2.5 px-4 rounded-xl bg-white/5">
+                <div class="flex items-center gap-3">
+                  <span class="font-bold text-amber-300 w-7">#${i + 1}</span>
+                  <span class="text-2xl">${p.avatar}</span>
+                  <span class="font-bold">${escapeHtml(p.name)}</span>
+                </div>
+                <div class="flex items-center gap-4 text-sm">
+                  <span class="text-emerald-200/75 hidden sm:inline">${p.correctCount || 0} / ${QUESTIONS.length} goed</span>
+                  <span class="font-display font-black text-xl text-amber-300">${p.score || 0} pt</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <button onclick="confirmReturnHome()" class="px-8 py-4 rounded-2xl bg-white/15 hover:bg-white/25 font-bold text-lg transition">
+            <i class="fa-solid fa-rotate-right mr-2"></i> Nieuwe Quiz Starten
+          </button>
+        </div>
+      `;
+    }
+
+    // --- LEERLING SCHERMEN (SMARTPHONE) ---
+    function renderStudent(app) {
+      if (!state.myPlayerId || state.joining) {
+        app.innerHTML = renderStudentJoinForm();
+        return;
+      }
+
+      const phase = state.session?.phase || 'lobby';
+      const me = state.players.find(p => p.id === state.myPlayerId) || {
+        name: state.myName || 'Team',
+        avatar: state.selectedAvatar || '🎄',
+        score: 0,
+        streak: 0,
+        answers: {}
+      };
+      const sorted = getSortedPlayers();
+      const myRank = Math.max(1, sorted.findIndex(p => p.id === state.myPlayerId) + 1);
+
+      if (phase === 'lobby' || phase === 'round_intro') {
+        app.innerHTML = `
+          <div class="animate-pop max-w-md mx-auto text-center glass-card rounded-3xl p-8">
+            <div class="text-6xl mb-4">${me.avatar}</div>
+            <h2 class="text-3xl font-extrabold text-white mb-2">${escapeHtml(me.name)}</h2>
+            <p class="text-emerald-200/80 mb-6">
+              ${phase === 'lobby' ? 'Je bent verbonden! Kijk op het digibord tot de leerkracht start.' : 'Klaar voor de volgende ronde? Kijk op het digibord!'}
+            </p>
+            <div class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 text-amber-300 font-bold text-sm">
+              <i class="fa-solid fa-spinner fa-spin"></i> Wachten op quizmaster...
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (phase === 'break') {
+        app.innerHTML = `
+          <div class="animate-pop max-w-md mx-auto text-center glass-card rounded-3xl p-8 border-2 border-amber-400/50">
+            <div class="text-7xl mb-4">🎄</div>
+            <span class="text-xs font-bold uppercase tracking-widest text-amber-300">Actieve Pauze</span>
+            <h2 class="text-3xl font-extrabold text-white mt-2 mb-3">Bouw de Menselijke Kerstboom!</h2>
+            <p class="text-emerald-100/80">Leg je telefoon even weg, versier één teamlid inclusief piek en win tot +1500 bonuspunten!</p>
+          </div>
+        `;
+        return;
+      }
+
+      if (phase === 'question') {
+        const qIndex = state.session.qIndex;
+        const q = QUESTIONS[qIndex];
+        const qKey = String(qIndex);
+        const alreadyAnswered = (me.answers && me.answers[qKey] !== undefined) || (state.localAnswered[qIndex] !== undefined);
+
+        if (alreadyAnswered) {
+          app.innerHTML = `
+            <div class="animate-pop max-w-md mx-auto text-center glass-card rounded-3xl p-8">
+              <div class="text-6xl mb-4">✅</div>
+              <h2 class="text-3xl font-extrabold text-amber-300 mb-2">Antwoord verzonden!</h2>
+              <p class="text-emerald-100/80">Even wachten op de andere teams...</p>
+            </div>
+          `;
+          return;
+        }
+
+        if (q.type === 'number') {
+          app.innerHTML = `
+            <form onsubmit="handleStudentNumberSubmit(event)" class="animate-pop max-w-md mx-auto glass-card rounded-3xl p-6 space-y-5 text-center">
+              <div class="text-sm font-bold text-amber-300 uppercase">Vraag ${qIndex + 1} • Schiftingsvraag</div>
+              <h2 class="text-xl font-extrabold text-white">${escapeHtml(q.question)}</h2>
+              <input id="student-number-input" type="number" inputmode="numeric" required placeholder="Bijv. 210"
+                class="w-full text-center text-4xl font-display font-black py-4 rounded-2xl bg-white/10 border-2 border-amber-300/50 text-white focus:outline-none focus:border-amber-300">
+              <button type="submit" class="w-full py-4 rounded-2xl bg-amber-400 hover:bg-amber-300 text-emerald-950 font-display font-extrabold text-xl shadow-xl">
+                Verstuur Schatting
+              </button>
+            </form>
+          `;
+          return;
+        }
+
+        app.innerHTML = `
+          <div class="animate-pop max-w-md mx-auto space-y-4">
+            <div class="text-center">
+              <span class="text-xs font-bold uppercase tracking-widest text-amber-300">Vraag ${qIndex + 1} / ${QUESTIONS.length}</span>
+              ${q.emoji ? `<div class="text-4xl mt-1">${q.emoji}</div>` : ''}
+            </div>
+            <div class="grid grid-cols-1 gap-3.5">
+              ${q.options.map((opt, idx) => {
+                const st = q.type === 'tf' ? (idx === 0 ? KAHOOT_STYLES[3] : KAHOOT_STYLES[0]) : KAHOOT_STYLES[idx];
+                return `
+                  <button onclick="handleStudentAnswer(${idx})" class="k-btn ${st.bg} w-full rounded-2xl p-5 flex items-center gap-4 text-left text-white shadow-lg">
+                    <span class="w-11 h-11 shrink-0 rounded-xl bg-black/20 flex items-center justify-center text-2xl font-black">${st.icon}</span>
+                    <span class="font-display font-extrabold text-lg leading-snug">${escapeHtml(opt)}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (phase === 'reveal' || phase === 'leaderboard') {
+        const qKey = String(state.session.qIndex);
+        const myAns = me.answers?.[qKey];
+        const isCorrect = myAns?.correct;
+        const pts = myAns?.points || 0;
+
+        app.innerHTML = `
+          <div class="animate-pop max-w-md mx-auto text-center glass-card rounded-3xl p-8 border-2 ${isCorrect ? 'border-emerald-400' : 'border-rose-500/70'}">
+            <div class="text-6xl mb-3">${isCorrect ? '🎉' : '😬'}</div>
+            <h2 class="text-3xl font-extrabold ${isCorrect ? 'text-emerald-300' : 'text-rose-400'} mb-2">
+              ${isCorrect ? 'GOED!' : 'Helaas, fout!'}
+            </h2>
+            <div class="text-2xl font-display font-black text-amber-300 mb-4">+${pts} punten</div>
+            ${me.streak >= 2 ? `<div class="inline-block px-3 py-1 rounded-full bg-orange-500/25 text-orange-300 font-bold text-sm mb-4">🔥 Reeks van ${me.streak}!</div>` : ''}
+            <div class="pt-4 border-t border-white/10 flex justify-around text-sm">
+              <div><span class="text-emerald-200/70 block">Totaalscore</span><b class="text-xl text-white">${me.score || 0}</b></div>
+              <div><span class="text-emerald-200/70 block">Plaats</span><b class="text-xl text-amber-300">#${myRank}</b></div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (phase === 'podium') {
+        app.innerHTML = `
+          <div class="animate-pop max-w-md mx-auto text-center glass-card rounded-3xl p-8 border-2 border-amber-400">
+            <div class="text-7xl mb-4">${myRank === 1 ? '🏆' : myRank === 2 ? '🥈' : myRank === 3 ? '🥉' : '🎄'}</div>
+            <h2 class="text-3xl font-extrabold text-amber-300 mb-2">Eindplaats #${myRank}!</h2>
+            <p class="text-xl font-bold text-white mb-4">${me.avatar} ${escapeHtml(me.name)}</p>
+            <div class="text-4xl font-display font-black text-white mb-6">${me.score || 0} punten</div>
+            <p class="text-emerald-200/80 text-sm">Fijne kerstdagen en bedankt voor het meespelen!</p>
+          </div>
+        `;
+      }
+    }
+
+    function renderStudentJoinForm() {
+      return `
+        <form onsubmit="joinGameAsStudent(event)" class="animate-pop max-w-md mx-auto glass-card rounded-3xl p-6 sm:p-8 space-y-5">
+          <div class="text-center">
+            <span class="text-4xl">📱</span>
+            <h2 class="text-3xl font-extrabold text-white mt-2">Doe mee met de quiz!</h2>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider text-emerald-200 mb-1.5">Spelcode (6 cijfers)</label>
+            <input id="student-pin" type="text" inputmode="numeric" maxlength="6" value="${escapeHtml(state.pin || '')}" required placeholder="123456"
+              class="w-full text-center text-3xl font-display font-black tracking-[0.2em] py-3 rounded-2xl bg-white/10 border border-white/20 text-amber-300 focus:outline-none focus:border-amber-300">
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider text-emerald-200 mb-1.5">Jullie Teamnaam</label>
+            <input id="student-name" type="text" maxlength="22" value="${escapeHtml(state.myName || '')}" required placeholder="Bijv. De Kerstelfjes"
+              class="w-full px-4 py-3.5 rounded-2xl bg-white/10 border border-white/20 text-white font-bold text-lg focus:outline-none focus:border-amber-300">
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider text-emerald-200 mb-2">Kies jullie kerst-avatar</label>
+            <div class="grid grid-cols-4 gap-2">
+              ${AVATARS.map(av => `
+                <button type="button" onclick="selectAvatar('${av}')"
+                  class="text-3xl py-2.5 rounded-xl transition ${state.selectedAvatar === av ? 'bg-amber-400 scale-105 shadow-lg' : 'bg-white/10 hover:bg-white/20'}">
+                  ${av}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <button type="submit" ${state.joining ? 'disabled' : ''} class="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 text-emerald-950 font-display font-extrabold text-xl shadow-xl transition transform active:scale-95 disabled:opacity-60">
+            ${state.joining ? '<i class="fa-solid fa-spinner fa-spin mr-2"></i> Verbinden met digibord...' : 'Meedoen! 🎄'}
+          </button>
+        </form>
+      `;
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, function(m) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m];
+      });
+    }
+
+    // =========================================================================
+    // 9. OPSTARTEN
+    // =========================================================================
+    window.onload = function() {
+      initSnow();
+      const params = new URLSearchParams(window.location.search);
+      const urlPin = params.get('pin');
+      if (urlPin && /^\d{6}$/.test(urlPin)) {
+        window.openStudentJoin(urlPin);
+      } else {
+        render();
+      }
+    };
+  </script>
+</body>
+</html>
