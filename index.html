@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>De Grote Kerstquiz – Live</title>
 
   <!-- Tailwind CSS -->
@@ -15,8 +16,8 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <!-- QRCode.js -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-  <!-- Optionele back-up bibliotheek via jsDelivr (hoofdverbinding werkt 100% native over HTTPS poort 443) -->
-  <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js" defer></script>
+  <!-- Optionele back-up bibliotheek (browser-compatibele UMD-versie zodat er geen SyntaxError optreedt) -->
+  <script src="https://cdn.jsdelivr.net/npm/mqtt@4.3.7/dist/mqtt.min.js" defer></script>
 
   <style>
     :root {
@@ -150,20 +151,21 @@
 
   <script>
     // =========================================================================
-    // 1. QUIZDATA (25 VRAGEN + ACTIEVE PAUZE)
+    // 1. QUIZDATA (25 VRAGEN + VIDEOFRAGMENTEN + AFBEELDINGEN + ACTIEVE PAUZE)
     // =========================================================================
     const ROUNDS = [
-      { id: 1, title: "Ronde 1: Films & Gaming", subtitle: "6 vragen • Snelheid levert extra punten op!", icon: "🎬", color: "from-red-600 to-rose-800" },
-      { id: 2, title: "Ronde 2: Muziek & Hits", subtitle: "6 vragen • Ken jij alle kersthits?", icon: "🎵", color: "from-blue-600 to-indigo-800" },
-      { id: 4, title: "Ronde 4: Feit of Fabel?", subtitle: "6 stellingen • Waar of Niet waar?", icon: "⚖️", color: "from-emerald-600 to-teal-800" },
+      { id: 1, title: "Ronde 1: Films & Gaming", subtitle: "6 vragen • Bekijk eerst (een stukje van) de fragmenten, daarna volgt de vraag!", icon: "🎬", color: "from-red-600 to-rose-800" },
+      { id: 2, title: "Ronde 2: Muziek & Hits", subtitle: "6 vragen • Luister & kijk eerst naar het fragment, daarna verschijnt de vraag!", icon: "🎵", color: "from-blue-600 to-indigo-800" },
+      { id: 4, title: "Ronde 4: Feit of Fabel?", subtitle: "6 stellingen met beeld • Waar of Niet waar?", icon: "⚖️", color: "from-emerald-600 to-teal-800" },
       { id: 5, title: "Ronde 5: Emoji-Kerstpuzzel", subtitle: "6 puzzels • Raad de film of het liedje!", icon: "🧩", color: "from-amber-500 to-orange-700" },
       { id: 6, title: "Finale: Schiftingsvraag", subtitle: "1 beslissende schattingsvraag • Hoe dichterbij, hoe meer punten!", icon: "🏆", color: "from-purple-600 to-fuchsia-800" }
     ];
 
     const QUESTIONS = [
-      // RONDE 1: Films & Gaming
+      // RONDE 1: Films & Gaming (met YouTube-fragmenten uit de presentatie)
       {
         round: 1, type: "mc", time: 30,
+        video: { id: "4dGOfFbzvq4", start: 0, title: "Home Alone – Angels with Filthy Souls scène", mode: "preview" },
         question: "Home Alone: Bestaat de gangsterfilm 'Angels with Filthy Souls' echt?",
         options: ["Nee, speciaal voor Home Alone gefilmd", "Ja, een klassieker uit 1938", "Ja, een oude radio-opname", "Nee, het was een reclamefilm"],
         correct: 0,
@@ -171,6 +173,13 @@
       },
       {
         round: 1, type: "mc", time: 20,
+        // Video verschijnt bij de onthulling zodat de kist-verrassing niet vooraf verklapt wordt
+        video: { id: "HnyNsjNyQhI", start: 0, title: "Minecraft – Kerstkisten Easter Egg (24–26 dec)", mode: "reveal" },
+        image: {
+          url: "https://i.ytimg.com/vi/HnyNsjNyQhI/hqdefault.jpg",
+          caption: "Minecraft tijdens de kerstdagen",
+          fallbackType: "minecraft"
+        },
         question: "Minecraft: Wat verandert er van 24 tot 26 december aan alle kisten?",
         options: ["Ze geven dubbele loot", "Ze worden kerstcadeautjes", "Ze spelen kerstmuziek af", "Ze verdwijnen onder sneeuw"],
         correct: 1,
@@ -178,6 +187,7 @@
       },
       {
         round: 1, type: "mc", time: 20,
+        video: { id: "4EY2Q_07iUw", start: 0, title: "Mean Girls – Winter Talent Show", mode: "preview" },
         question: "Mean Girls: Op welk kerstnummer dansen ze tijdens de talentenjacht?",
         options: ["All I Want for Christmas Is You", "Santa Baby", "Jingle Bell Rock", "Rockin' Around the Christmas Tree"],
         correct: 2,
@@ -185,6 +195,7 @@
       },
       {
         round: 1, type: "mc", time: 20,
+        video: { id: "dx_rfDtSI54", start: 0, title: "The Grinch – Fragment met zijn hond", mode: "preview" },
         question: "The Grinch: Hoe heet de trouwe hond van de Grinch?",
         options: ["Rex", "Buddy", "Toby", "Max"],
         correct: 3,
@@ -192,6 +203,7 @@
       },
       {
         round: 1, type: "mc", time: 20,
+        video: { id: "Z7uJMyPOBGA", start: 0, title: "The Nightmare Before Christmas – Portaal scène", mode: "preview" },
         question: "Jack Skellington: Welke feestdag ontdekt hij via een portaal?",
         options: ["Kerstmis (Christmas Town)", "Pasen (Easter Town)", "Valentijnsdag", "Oud & Nieuw"],
         correct: 0,
@@ -199,15 +211,17 @@
       },
       {
         round: 1, type: "mc", time: 20,
+        video: { id: "phs3i0onDDg", start: 0, title: "Actieklassieker (1988) – Luchtschacht scène", mode: "preview" },
         question: "Actieklassieker (1988): Hoe heet de kerst-actiefilm met Bruce Willis?",
         options: ["Lethal Weapon", "Die Hard", "Home Alone 2", "Bad Santa"],
         correct: 1,
         explanation: "Die Hard — elk jaar opnieuw het onderwerp van de grote kerstfilm-discussie!"
       },
 
-      // RONDE 2: Muziek & Hits
+      // RONDE 2: Muziek & Hits (met videoclips uit de presentatie)
       {
         round: 2, type: "mc", time: 20,
+        video: { id: "E8gmARGvPlI", start: 15, title: "Wham! – Last Christmas (Official Video)", mode: "preview" },
         question: "Whamageddon: Wat is het enige doel in december?",
         options: ["Zoveel mogelijk kersthits zingen", "Elke dag een kersthit delen", "Last Christmas van Wham! vermijden", "Mariah Carey als eerste horen"],
         correct: 2,
@@ -215,6 +229,7 @@
       },
       {
         round: 2, type: "mc", time: 20,
+        video: { id: "yXQViqx6GMY", start: 12, title: "Mariah Carey – All I Want for Christmas Is You", mode: "preview" },
         question: "Mariah Carey: In welk decennium verscheen deze mega kersthit?",
         options: ["Jaren 80", "Jaren 90 (1994)", "Jaren 2000", "Jaren 70"],
         correct: 1,
@@ -222,6 +237,7 @@
       },
       {
         round: 2, type: "mc", time: 20,
+        video: { id: "nlR0MkrRklg", start: 15, title: "Ariana Grande – Kersthit (2014)", mode: "preview" },
         question: "Ariana Grande: Welke kersthit bracht zij uit in 2014?",
         options: ["Santa Tell Me", "Underneath the Tree", "Mistletoe", "Snowman"],
         correct: 0,
@@ -229,6 +245,7 @@
       },
       {
         round: 2, type: "mc", time: 20,
+        video: { id: "gset79KMmt0", start: 6, title: "Snowman – Videoclip (klei-animatie)", mode: "preview" },
         question: "Zangeres met pruik: Wie zingt het kerstnummer 'Snowman'?",
         options: ["Billie Eilish", "Sia", "Dua Lipa", "Katy Perry"],
         correct: 1,
@@ -236,6 +253,7 @@
       },
       {
         round: 2, type: "mc", time: 20,
+        video: { id: "E8gmARGvPlI", start: 65, title: "Last Christmas (1984) – Videoclip", mode: "preview" },
         question: "Last Christmas: Hoe heet het Britse duo achter deze hit uit 1984?",
         options: ["Tears for Fears", "Pet Shop Boys", "Wham!", "Duran Duran"],
         correct: 2,
@@ -243,15 +261,21 @@
       },
       {
         round: 2, type: "mc", time: 20,
+        video: { id: "aAkMkVFwAoo", start: 55, title: "Meest gestreamde kerstnummer op Spotify", mode: "preview" },
         question: "Spotify-record: Welk kerstnummer is wereldwijd het vaakst gestreamd?",
         options: ["Last Christmas", "Snowman", "Jingle Bell Rock", "All I Want for Christmas Is You"],
         correct: 3,
         explanation: "All I Want for Christmas Is You van Mariah Carey!"
       },
 
-      // RONDE 4: Feit of Fabel? (na de actieve pauze)
+      // RONDE 4: Feit of Fabel? (met de 6 afbeeldingen uit de presentatie)
       {
         round: 4, type: "tf", time: 20,
+        image: {
+          url: "https://commons.wikimedia.org/wiki/Special:FilePath/Christmas_in_Japan-_KFC.jpg?width=800",
+          caption: "KFC kerstmaaltijd in Japan",
+          fallbackType: "kfc"
+        },
         question: "KFC in Japan: Miljoenen Japanners eten gefrituurde kip op kerstavond.",
         options: ["FEIT (Waar)", "FABEL (Niet waar)"],
         correct: 0,
@@ -259,6 +283,11 @@
       },
       {
         round: 4, type: "tf", time: 20,
+        image: {
+          url: "https://commons.wikimedia.org/wiki/Special:FilePath/Merry_Old_Santa_Claus,_by_Thomas_Nast,_1881.jpg?width=650",
+          caption: "Kerstman-illustratie vóór 1931",
+          fallbackType: "greensanta"
+        },
         question: "Coca-Cola: Vóór 1931 droeg de kerstman altijd een groen pak. Coca-Cola heeft hem een rood pakje aangedaan.",
         options: ["FEIT (Waar)", "FABEL (Niet waar)"],
         correct: 1,
@@ -266,6 +295,11 @@
       },
       {
         round: 4, type: "tf", time: 20,
+        image: {
+          url: "https://commons.wikimedia.org/wiki/Special:FilePath/Christmas_spider_ornaments_ukraine.jpg?width=800",
+          caption: "Oekraïense kerstspin (Pavuchky) in de boom",
+          fallbackType: "spider"
+        },
         question: "Oekraïne: Een nepspin in de kerstboom brengt daar geluk.",
         options: ["FEIT (Waar)", "FABEL (Niet waar)"],
         correct: 0,
@@ -273,6 +307,11 @@
       },
       {
         round: 4, type: "tf", time: 20,
+        image: {
+          url: "https://commons.wikimedia.org/wiki/Special:FilePath/Jingle-Bells-Sheet-Music-chorus-SS.jpg?width=750",
+          caption: "Bladmuziek van 'Jingle Bells' (1857)",
+          fallbackType: "jinglebells"
+        },
         question: "Jingle Bells: Dit lied werd oorspronkelijk niet geschreven voor Kerstmis, maar voor Thanksgiving.",
         options: ["FEIT (Waar)", "FABEL (Niet waar)"],
         correct: 0,
@@ -280,6 +319,11 @@
       },
       {
         round: 4, type: "tf", time: 20,
+        image: {
+          url: "https://commons.wikimedia.org/wiki/Special:FilePath/Santa's_sleigh,_Blythe_%26_Wright,_1919.jpg?width=800",
+          caption: "De arrenslee met rendieren",
+          fallbackType: "reindeer"
+        },
         question: "Twaalf rendieren: Twaalf rendieren trekken samen de arrenslee.",
         options: ["FEIT (Waar)", "FABEL (Niet waar)"],
         correct: 1,
@@ -287,6 +331,11 @@
       },
       {
         round: 4, type: "tf", time: 20,
+        image: {
+          url: "https://commons.wikimedia.org/wiki/Special:FilePath/ISS27_Catherine_Coleman_plays_a_flute.jpg?width=900",
+          caption: "Muziek spelen in het ruimtestation ISS (NASA)",
+          fallbackType: "space"
+        },
         question: "Ruimtemuziek: 'Jingle Bells' was het eerste liedje ooit gespeeld in de ruimte.",
         options: ["FEIT (Waar)", "FABEL (Niet waar)"],
         correct: 0,
@@ -1029,6 +1078,20 @@
       scheduleDemoAnswers(qIndex, now);
     };
 
+    // Toon eerst het videofragment (indien mode === 'preview') of start direct de vraag
+    window.launchQuestionOrVideo = function(qIndex) {
+      const q = QUESTIONS[qIndex];
+      if (q && q.video && q.video.mode === 'preview') {
+        playSound('click');
+        state.session = { ...state.session, phase: 'video_preview', qIndex, roundId: q.round };
+        broadcastGameState(true);
+        render();
+      } else {
+        state.session = { ...state.session, qIndex, roundId: q ? q.round : state.session.roundId };
+        window.startCurrentQuestion();
+      }
+    };
+
     function startTeacherQuestionTimer() {
       clearInterval(state.questionTimerInterval);
       const q = QUESTIONS[state.session.qIndex];
@@ -1150,8 +1213,7 @@
         broadcastGameState(true);
         render();
       } else {
-        state.session = { ...state.session, qIndex: nextIdx };
-        window.startCurrentQuestion();
+        window.launchQuestionOrVideo(nextIdx);
       }
     };
 
@@ -1577,6 +1639,8 @@
         }
       } else if (phase === 'round_intro') {
         app.innerHTML = renderTeacherRoundIntro();
+      } else if (phase === 'video_preview') {
+        app.innerHTML = renderTeacherVideoPreview();
       } else if (phase === 'question') {
         app.innerHTML = renderTeacherQuestion();
       } else if (phase === 'reveal') {
@@ -1592,14 +1656,11 @@
 
     function renderTeacherLobby() {
       const showLocalHint = isLocalOrSandboxEnv() && !state.customPublicUrl;
-      const channelLabel = state.httpsReady && state.mqttReady
-        ? 'HTTPS 443 + WSS'
-        : state.httpsReady ? 'HTTPS 443' : 'WSS';
       const statusBadge = state.netStatus === 'ready'
-        ? `<span class="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300 bg-emerald-500/15 px-3 py-1 rounded-full mb-3"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> Live klaar voor smartphones (${channelLabel})</span>`
+        ? `<span class="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300 bg-emerald-500/15 px-3 py-1 rounded-full mb-3"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> Live klaar voor smartphones</span>`
         : state.netStatus === 'connecting'
           ? `<span class="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300 bg-amber-500/15 px-3 py-1 rounded-full mb-3"><i class="fa-solid fa-spinner fa-spin"></i> Live verbinding openen...</span>`
-          : `<button onclick="retryTeacherConnection()" class="inline-flex items-center gap-1.5 text-xs font-bold text-rose-300 bg-rose-500/20 hover:bg-rose-500/30 px-3 py-1 rounded-full mb-3">⚠️ Verbinding verbroken • Klik om te herverbinden</button>`;
+          : `<span class="inline-flex items-center gap-2 text-xs font-bold text-rose-300 bg-rose-500/15 px-3 py-1 rounded-full mb-3">⚠️ Geen internetverbinding <button type="button" onclick="retryTeacherConnection()" class="underline hover:text-white ml-1">Opnieuw</button></span>`;
 
       const playersHtml = state.players.length === 0
         ? `<div class="col-span-full py-10 text-center text-emerald-200/60 text-lg">Wachten op teams... Scan de QR-code of gebruik de spelcode!</div>`
@@ -1612,7 +1673,7 @@
                   ${p.score > 0 ? `<div class="text-xs font-bold text-amber-300">+${p.score} bonuspt</div>` : ''}
                 </div>
               </div>
-              <button onclick="giveTeamNameBonus('${p.id}')" ${p.nameBonusGiven ? 'disabled' : ''}
+              <button type="button" onclick="giveTeamNameBonus('${p.id}')" ${p.nameBonusGiven ? 'disabled' : ''}
                 class="shrink-0 text-xs font-bold px-3 py-1.5 rounded-xl transition ${p.nameBonusGiven ? 'bg-emerald-500/20 text-emerald-300 cursor-default' : 'bg-amber-400/20 hover:bg-amber-400 text-amber-300 hover:text-emerald-950'}">
                 ${p.nameBonusGiven ? '✓ +250' : '+250 Naam'}
               </button>
@@ -1624,8 +1685,8 @@
           ${showLocalHint ? `
             <div class="glass-card rounded-2xl p-4 border border-amber-400/50 bg-amber-500/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-sm">
               <div class="text-amber-100">
-                <b class="text-amber-300"><i class="fa-solid fa-circle-info mr-1"></i> Let op voor gebruik met smartphones:</b>
-                Je draait dit bestand nu vanuit een lokaal bestand of privé-preview. Zet het bestand online (bijv. via <b>app.netlify.com/drop</b> of <b>tiiny.host</b>) of plak hieronder je publieke link:
+                <b class="text-amber-300"><i class="fa-solid fa-circle-info mr-1"></i> Tip voor gebruik met smartphones in de klas:</b>
+                Omdat deze pagina nu vanuit een privé-omgeving of lokaal bestand draait, kunnen smartphones de QR-code nog niet openen. Zet dit HTML-bestand gratis online (bijv. sleep het naar <b>app.netlify.com/drop</b> of <b>tiiny.host</b>) of plak hieronder jouw publieke link:
               </div>
               <input type="url" placeholder="Plak publieke URL (https://...)" value="${escapeHtml(state.customPublicUrl)}" onchange="updateCustomUrl(this.value)"
                 class="w-full sm:w-64 shrink-0 px-3 py-2 rounded-xl bg-black/30 border border-amber-300/40 text-white text-xs focus:outline-none focus:border-amber-300">
@@ -1633,19 +1694,17 @@
           ` : ''}
 
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-            <!-- QR & PIN -->
             <div class="lg:col-span-5 glass-card rounded-3xl p-6 sm:p-8 flex flex-col items-center justify-center text-center">
               ${statusBadge}
               <span class="text-xs font-bold uppercase tracking-widest text-amber-300 mb-2">Scan om mee te spelen</span>
               <div id="qr-container" class="bg-white p-3 rounded-2xl shadow-xl mb-4"></div>
               <div class="text-sm text-emerald-200/80 mb-1">Of voer deze spelcode in:</div>
               <div class="font-display text-5xl sm:text-6xl font-black tracking-[0.18em] text-amber-300 mb-4">${state.pin}</div>
-              <button onclick="copyJoinLink()" class="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-bold flex items-center justify-center gap-2 transition">
-                <i class="fa-solid fa-link"></i> Kopieer deel-link
+              <button type="button" onclick="copyJoinLink()" class="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-bold flex items-center justify-center gap-2 transition">
+                <i class="fa-solid fa-link"></i> Kopieer deel-link voor leerlingen
               </button>
             </div>
 
-            <!-- Aangemelde teams -->
             <div class="lg:col-span-7 glass-card rounded-3xl p-6 sm:p-8 flex flex-col justify-between">
               <div>
                 <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
@@ -1653,7 +1712,7 @@
                     <span>Aangemelde Teams</span>
                     <span class="px-3 py-1 rounded-full bg-amber-400 text-emerald-950 text-lg">${state.players.length}</span>
                   </h2>
-                  <button onclick="addDemoTeams()" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-bold text-emerald-200 transition">
+                  <button type="button" onclick="addDemoTeams()" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-bold text-emerald-200 transition">
                     <i class="fa-solid fa-robot mr-1.5"></i> +4 Demo-teams (Testmodus)
                   </button>
                 </div>
@@ -1666,7 +1725,7 @@
                 <div class="text-sm text-emerald-200/75">
                   <i class="fa-solid fa-star text-amber-300 mr-1"></i> Tip: Geef het grappigste team +250 bonuspunten!
                 </div>
-                <button onclick="startQuiz()" class="pulse-gold px-8 py-4 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-emerald-950 font-display font-extrabold text-xl shadow-xl transition transform hover:scale-105">
+                <button type="button" onclick="startQuiz()" class="pulse-gold px-8 py-4 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-emerald-950 font-display font-extrabold text-xl shadow-xl transition transform hover:scale-105">
                   Start Quiz <i class="fa-solid fa-play ml-2"></i>
                 </button>
               </div>
@@ -1676,8 +1735,159 @@
       `;
     }
 
+    // Hulpfuncties voor video's (YouTube embed + thumbnail fallback) en afbeeldingen (Wikimedia + SVG fallback)
+    window.forceEmbedVideo = function(btn) {
+      const container = btn.closest('[data-yt-box]');
+      if (!container) return;
+      const vid = container.getAttribute('data-vid');
+      const start = container.getAttribute('data-start') || '0';
+      const title = container.getAttribute('data-title') || 'Videofragment';
+      const embedUrl = `https://www.youtube.com/embed/${vid}?rel=0&modestbranding=1&playsinline=1&autoplay=1&start=${start}`;
+      container.innerHTML = `
+        <iframe
+          class="relative z-10 w-full h-full"
+          src="${embedUrl}"
+          title="${escapeHtml(title)}"
+          frameborder="0"
+          referrerpolicy="strict-origin-when-cross-origin"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          allowfullscreen>
+        </iframe>
+      `;
+    };
+
+    function renderYouTubeBox(video, autoplay = 1) {
+      if (!video) return '';
+      const start = video.start || 0;
+      const hasHttpOrigin = window.location.origin && window.location.origin.startsWith('http') && !isLocalOrSandboxEnv();
+      const originParam = hasHttpOrigin ? `&origin=${encodeURIComponent(window.location.origin)}` : '';
+      const embedUrl = `https://www.youtube.com/embed/${video.id}?rel=0&modestbranding=1&playsinline=1&autoplay=${autoplay}&start=${start}${originParam}`;
+      const watchUrl = `https://www.youtube.com/watch?v=${video.id}&t=${start}s`;
+      const thumbUrl = `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`;
+
+      // Bij lokaal openen (file://) of sandbox-preview stuurt de browser geen Referer-header mee,
+      // waardoor YouTube altijd 'Fout 153: Fout bij configuratie van videospeler' geeft.
+      const playerInner = !hasHttpOrigin
+        ? `
+          <div data-yt-box data-vid="${video.id}" data-start="${start}" data-title="${escapeHtml(video.title || 'Fragment')}" class="relative w-full aspect-video bg-emerald-950 flex flex-col items-center justify-center p-6 text-center overflow-hidden">
+            <img src="${thumbUrl}" alt="${escapeHtml(video.title || 'Fragment')}" class="absolute inset-0 w-full h-full object-cover opacity-40">
+            <div class="relative z-10 max-w-md space-y-3 bg-black/65 backdrop-blur-md p-5 rounded-2xl border border-white/15">
+              <div class="text-xs font-bold uppercase tracking-wider text-amber-300">Lokaal bestand / Voorbeeldweergave</div>
+              <p class="text-sm text-emerald-100/90">
+                Omdat dit bestand nog niet via <b>https://</b> draait, blokkeert YouTube de ingebedde speler (Fout 153). Open het fragment direct op YouTube:
+              </p>
+              <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <a href="${watchUrl}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-display font-extrabold text-sm shadow-lg transition inline-flex items-center gap-2">
+                  <i class="fa-brands fa-youtube text-lg"></i> Speel fragment op YouTube
+                </a>
+                <button type="button" onclick="forceEmbedVideo(this)" class="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-emerald-200 transition">
+                  Probeer toch hier
+                </button>
+              </div>
+            </div>
+          </div>
+        `
+        : `
+          <div class="relative w-full aspect-video bg-black">
+            <img src="${thumbUrl}" alt="${escapeHtml(video.title || 'Fragment')}" class="absolute inset-0 w-full h-full object-cover opacity-35">
+            <iframe
+              class="relative z-10 w-full h-full"
+              src="${embedUrl}"
+              title="${escapeHtml(video.title || 'Videofragment')}"
+              frameborder="0"
+              referrerpolicy="strict-origin-when-cross-origin"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowfullscreen>
+            </iframe>
+          </div>
+        `;
+
+      return `
+        <div class="w-full rounded-2xl overflow-hidden bg-black/70 border border-white/15 shadow-2xl">
+          ${playerInner}
+          <div class="px-4 py-2.5 bg-black/60 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-100/80">
+            <span class="font-bold text-amber-300"><i class="fa-brands fa-youtube text-rose-500 mr-1.5"></i>${escapeHtml(video.title || 'Videofragment')}</span>
+            <a href="${watchUrl}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-white font-bold transition">
+              Open op YouTube (bij Fout 153 / muziekclips) <i class="fa-solid fa-arrow-up-right-from-square ml-1"></i>
+            </a>
+          </div>
+        </div>
+      `;
+    }
+
+    function getFallbackIllustrationSvg(type) {
+      const svgs = {
+        minecraft: `<svg viewBox="0 0 320 200" class="w-full h-full"><rect width="320" height="200" fill="#133827"/><rect x="105" y="45" width="110" height="110" rx="8" fill="#C81E1E" stroke="#FCD34D" stroke-width="6"/><rect x="150" y="45" width="20" height="110" fill="#16A34A"/><rect x="105" y="90" width="110" height="20" fill="#16A34A"/><rect x="152" y="88" width="16" height="24" rx="3" fill="#FCD34D"/></svg>`,
+        kfc: `<svg viewBox="0 0 320 200" class="w-full h-full"><rect width="320" height="200" fill="#2A0F14"/><polygon points="115,65 205,65 192,165 128,165" fill="#FFFFFF"/><rect x="128" y="65" width="14" height="100" fill="#DC2626"/><rect x="178" y="65" width="14" height="100" fill="#DC2626"/><circle cx="145" cy="56" r="18" fill="#D97706"/><circle cx="172" cy="54" r="20" fill="#B45309"/><text x="160" y="132" text-anchor="middle" fill="#111827" font-weight="900" font-size="22" font-family="sans-serif">KFC</text></svg>`,
+        greensanta: `<svg viewBox="0 0 320 200" class="w-full h-full"><rect width="320" height="200" fill="#102A1E"/><path d="M105,180 C105,115 215,115 215,180 Z" fill="#15803D"/><rect x="150" y="115" width="20" height="65" fill="#F8FAFC"/><circle cx="160" cy="82" r="28" fill="#FDBA74"/><path d="M134,88 Q160,128 186,88 Z" fill="#FFFFFF"/><polygon points="132,64 188,64 160,24" fill="#15803D"/><circle cx="160" cy="22" r="8" fill="#FFFFFF"/></svg>`,
+        spider: `<svg viewBox="0 0 320 200" class="w-full h-full"><rect width="320" height="200" fill="#0F2E20"/><line x1="160" y1="0" x2="160" y2="75" stroke="#FCD34D" stroke-width="2" stroke-dasharray="4 4"/><circle cx="160" cy="108" r="20" fill="#E0F2FE" stroke="#FCD34D" stroke-width="3"/><circle cx="160" cy="82" r="12" fill="#BAE6FD" stroke="#FCD34D" stroke-width="2"/><path d="M142,95 Q105,75 90,105 M140,108 Q100,105 88,132 M178,95 Q215,75 230,105 M180,108 Q220,105 232,132" stroke="#FCD34D" stroke-width="3" fill="none"/></svg>`,
+        jinglebells: `<svg viewBox="0 0 320 200" class="w-full h-full"><rect width="320" height="200" fill="#991B1B"/><circle cx="135" cy="105" r="28" fill="#FBBF24"/><circle cx="185" cy="105" r="28" fill="#F59E0B"/><path d="M125,75 Q160,45 195,75" stroke="#16A34A" stroke-width="10" fill="none"/><text x="160" y="168" text-anchor="middle" fill="#FFFFFF" font-weight="800" font-size="22" font-family="sans-serif">JINGLE BELLS</text></svg>`,
+        reindeer: `<svg viewBox="0 0 320 200" class="w-full h-full"><rect width="320" height="200" fill="#0B192C"/><circle cx="265" cy="42" r="18" fill="#FEF08A" opacity="0.85"/><path d="M40,145 Q160,115 280,130" stroke="#FCD34D" stroke-width="3" stroke-dasharray="6 6" fill="none"/><rect x="55" y="115" width="55" height="26" rx="8" fill="#DC2626"/><circle cx="185" cy="112" r="14" fill="#92400E"/><circle cx="240" cy="108" r="14" fill="#92400E"/><circle cx="254" cy="106" r="5" fill="#EF4444"/></svg>`,
+        space: `<svg viewBox="0 0 320 200" class="w-full h-full"><rect width="320" height="200" fill="#090D16"/><circle cx="60" cy="40" r="2" fill="#FFF"/><circle cx="260" cy="55" r="2.5" fill="#FFF"/><circle cx="220" cy="155" r="2" fill="#FFF"/><circle cx="135" cy="95" r="34" fill="#E2E8F0"/><circle cx="135" cy="95" r="24" fill="#1E293B"/><line x1="168" y1="98" x2="245" y2="85" stroke="#FCD34D" stroke-width="6" stroke-linecap="round"/><text x="215" y="72" fill="#FCD34D" font-size="20">♪ ♫</text></svg>`
+      };
+      return svgs[type] || svgs.jinglebells;
+    }
+
+    window.handleQuizImageError = function(imgEl, fallbackType) {
+      const wrap = imgEl.parentElement;
+      if (wrap) {
+        wrap.innerHTML = getFallbackIllustrationSvg(fallbackType);
+      }
+    };
+
+    function renderQuestionImageCard(image, compact = false) {
+      if (!image) return '';
+      const heightClass = compact ? 'h-36' : 'h-52 sm:h-64';
+      return `
+        <div class="${compact ? 'w-full' : 'w-full sm:w-80 lg:w-96 shrink-0'} rounded-2xl overflow-hidden bg-black/40 border border-white/15 shadow-xl">
+          <div class="w-full ${heightClass} bg-emerald-950/80 flex items-center justify-center overflow-hidden">
+            <img
+              src="${image.url}"
+              alt="${escapeHtml(image.caption || 'Vraagafbeelding')}"
+              onerror="handleQuizImageError(this, '${image.fallbackType || 'jinglebells'}')"
+              class="w-full h-full object-cover"
+            >
+          </div>
+          ${image.caption ? `<div class="px-3 py-1.5 bg-black/50 text-xs text-center font-medium text-emerald-100/80">${escapeHtml(image.caption)}</div>` : ''}
+        </div>
+      `;
+    }
+
+    function renderTeacherVideoPreview() {
+      const qIndex = state.session.qIndex;
+      const q = QUESTIONS[qIndex];
+      const round = ROUNDS.find(r => r.id === q.round);
+      return `
+        <div class="animate-pop max-w-4xl mx-auto space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <span class="px-3.5 py-1.5 rounded-xl bg-white/10 font-bold text-amber-300 text-sm">${round ? round.title : ''}</span>
+              <span class="font-bold text-emerald-200">Fragment bij Vraag ${qIndex + 1} / ${QUESTIONS.length}</span>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <button onclick="startCurrentQuestion()" class="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-emerald-100 font-bold text-sm transition">
+                Sla fragment over
+              </button>
+              <button onclick="startCurrentQuestion()" class="pulse-gold px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-emerald-950 font-display font-extrabold text-base shadow-xl transition">
+                Toon Vraag & Start Timer <i class="fa-solid fa-play ml-1.5"></i>
+              </button>
+            </div>
+          </div>
+
+          <div class="glass-card rounded-3xl p-4 sm:p-6 space-y-4">
+            <div class="flex items-center justify-between gap-3 text-sm text-emerald-100/90">
+              <span><i class="fa-solid fa-film text-amber-300 mr-2"></i><b>Stap 1:</b> Bekijk (een stukje van) het fragment met de klas. Klik daarna op <b>Toon Vraag & Start Timer</b>!</span>
+            </div>
+            ${renderYouTubeBox(q.video, 1)}
+          </div>
+        </div>
+      `;
+    }
+
     function renderTeacherRoundIntro() {
       const round = ROUNDS.find(r => r.id === state.session.roundId) || ROUNDS[0];
+      const firstQ = QUESTIONS[state.session.qIndex];
+      const hasPreviewVideo = firstQ && firstQ.video && firstQ.video.mode === 'preview';
       return `
         <div class="animate-pop max-w-3xl mx-auto text-center py-10">
           <div class="inline-flex items-center justify-center w-28 h-28 rounded-3xl bg-gradient-to-br ${round.color} text-6xl shadow-2xl mb-6">
@@ -1685,8 +1895,8 @@
           </div>
           <h1 class="text-4xl sm:text-6xl font-extrabold text-white mb-4">${round.title}</h1>
           <p class="text-xl sm:text-2xl text-emerald-100/80 mb-10">${round.subtitle}</p>
-          <button onclick="startCurrentQuestion()" class="px-10 py-4 rounded-2xl bg-amber-400 hover:bg-amber-300 text-emerald-950 font-display font-extrabold text-2xl shadow-2xl transition transform hover:scale-105">
-            Toon Vraag ${state.session.qIndex + 1} <i class="fa-solid fa-arrow-right ml-2"></i>
+          <button onclick="launchQuestionOrVideo(${state.session.qIndex})" class="px-10 py-4 rounded-2xl bg-amber-400 hover:bg-amber-300 text-emerald-950 font-display font-extrabold text-2xl shadow-2xl transition transform hover:scale-105">
+            ${hasPreviewVideo ? `Bekijk Fragment ${state.session.qIndex + 1} 🎬` : `Toon Vraag ${state.session.qIndex + 1}`} <i class="fa-solid fa-arrow-right ml-2"></i>
           </button>
         </div>
       `;
@@ -1748,9 +1958,15 @@
           </div>
 
           <div class="glass-card rounded-3xl p-6 sm:p-10 flex flex-col sm:flex-row items-center justify-between gap-6">
+            ${q.image ? renderQuestionImageCard(q.image, false) : ''}
             <div class="flex-1 text-center sm:text-left">
               ${q.emoji ? `<div class="text-6xl sm:text-7xl mb-4 tracking-widest">${q.emoji}</div>` : ''}
               <h2 class="text-2xl sm:text-4xl font-extrabold text-white leading-tight">${escapeHtml(q.question)}</h2>
+              ${q.video ? `
+                <div class="mt-4 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-white/10 text-xs font-bold text-amber-300">
+                  <i class="fa-brands fa-youtube text-rose-400"></i> ${escapeHtml(q.video.title)}
+                </div>
+              ` : ''}
             </div>
             <div class="w-24 h-24 shrink-0 rounded-full bg-amber-400 text-emerald-950 flex items-center justify-center font-display text-4xl font-black shadow-2xl border-4 border-white/30">
               <span id="q-timer-num">${q.time}</span>
@@ -1862,6 +2078,12 @@
           ` : ''}
 
           ${resultBody}
+
+          ${q.video ? `
+            <div class="max-w-2xl mx-auto pt-2">
+              ${renderYouTubeBox(q.video, q.video.mode === 'reveal' ? 1 : 0)}
+            </div>
+          ` : ''}
         </div>
       `;
     }
@@ -2066,17 +2288,20 @@
       const sorted = getSortedPlayers();
       const myRank = Math.max(1, sorted.findIndex(p => p.id === state.myPlayerId) + 1);
 
-      if (phase === 'lobby' || phase === 'round_intro') {
-        state.lastStudentRenderKey = phase;
+      if (phase === 'lobby' || phase === 'round_intro' || phase === 'video_preview') {
+        state.lastStudentRenderKey = phase + '_' + (state.session?.qIndex ?? 0);
+        const statusText = phase === 'lobby'
+          ? 'Je bent verbonden! Kijk op het digibord tot de leerkracht start.'
+          : phase === 'video_preview'
+            ? '🎬 Kijk en luister naar het fragment op het digibord! Zodra de vraag start, verschijnen hier de knoppen.'
+            : 'Klaar voor de volgende ronde? Kijk op het digibord!';
         app.innerHTML = `
           <div class="animate-pop max-w-md mx-auto text-center glass-card rounded-3xl p-8">
-            <div class="text-6xl mb-4">${me.avatar}</div>
+            <div class="text-6xl mb-4">${phase === 'video_preview' ? '🎬' : me.avatar}</div>
             <h2 class="text-3xl font-extrabold text-white mb-2">${escapeHtml(me.name)}</h2>
-            <p class="text-emerald-200/80 mb-6">
-              ${phase === 'lobby' ? 'Je bent verbonden! Kijk op het digibord tot de leerkracht start.' : 'Klaar voor de volgende ronde? Kijk op het digibord!'}
-            </p>
+            <p class="text-emerald-200/80 mb-6">${statusText}</p>
             <div class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 text-amber-300 font-bold text-sm">
-              <i class="fa-solid fa-spinner fa-spin"></i> Wachten op quizmaster...
+              <i class="fa-solid fa-spinner fa-spin"></i> ${phase === 'video_preview' ? 'Fragment wordt afgespeeld...' : 'Wachten op quizmaster...'}
             </div>
           </div>
         `;
@@ -2141,6 +2366,7 @@
               <span class="text-xs font-bold uppercase tracking-widest text-amber-300">Vraag ${qIndex + 1} / ${QUESTIONS.length}</span>
               ${q.emoji ? `<div class="text-3xl sm:text-4xl mt-1 leading-tight">${q.emoji}</div>` : ''}
             </div>
+            ${q.image ? renderQuestionImageCard(q.image, true) : ''}
             <div class="grid grid-cols-1 gap-2.5 sm:gap-3.5">
               ${q.options.map((opt, idx) => {
                 const st = q.type === 'tf' ? (idx === 0 ? KAHOOT_STYLES[3] : KAHOOT_STYLES[0]) : KAHOOT_STYLES[idx];
