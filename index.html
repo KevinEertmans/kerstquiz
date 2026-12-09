@@ -15,8 +15,8 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <!-- QRCode.js -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-  <!-- MQTT over Secure WebSockets (poort 443) voor live-koppeling tussen digibord en smartphones -->
-  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+  <!-- Optionele back-up bibliotheek via jsDelivr (hoofdverbinding werkt 100% native over HTTPS poort 443) -->
+  <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js" defer></script>
 
   <style>
     :root {
@@ -147,7 +147,7 @@
 
   <script>
     // =========================================================================
-    // 1. QUIZDATA (EXACT 25 VRAGEN + ACTIEVE PAUZE)
+    // 1. QUIZDATA (25 VRAGEN + ACTIEVE PAUZE)
     // =========================================================================
     const ROUNDS = [
       { id: 1, title: "Ronde 1: Films & Gaming", subtitle: "6 vragen • Snelheid levert extra punten op!", icon: "🎬", color: "from-red-600 to-rose-800" },
@@ -358,12 +358,14 @@
     ];
 
     // =========================================================================
-    // 2. APPLICATIESTATE & LIVE VERBINDING (WSS PORT 443 + BROADCASTCHANNEL)
+    // 2. APPLICATIESTATE & LIVE VERBINDING (HTTPS POORT 443 + MQTT BACK-UP)
     // =========================================================================
-    const TOPIC_PREFIX = 'grote-kerstquiz-live-2026';
+    const TOPIC_PREFIX = 'grotekerstquiz2026';
+    const NTFY_BASE = 'https://ntfy.sh';
     const BROKERS = [
       'wss://broker.emqx.io:8084/mqtt',
-      'wss://broker.hivemq.com:8884/mqtt'
+      'wss://broker.hivemq.com:8884/mqtt',
+      'wss://test.mosquitto.org:8081/mqtt'
     ];
 
     let localChannel = null;
@@ -375,6 +377,8 @@
       localChannel = null;
     }
 
+    const processedMsgIds = new Set();
+
     let state = {
       role: null, // 'teacher' | 'student' | null
       pin: null,
@@ -384,9 +388,13 @@
       myName: '',
       selectedAvatar: AVATARS[0],
       soundOn: true,
-      // Verbinding & status
+      // Verbinding & status (hybride HTTPS 443 + MQTT)
+      eventSource: null,
       mqttClient: null,
       brokerIndex: 0,
+      httpsReady: false,
+      mqttReady: false,
+      lastNtfyStateSent: 0,
       netStatus: 'idle', // 'idle' | 'connecting' | 'ready' | 'error'
       joining: false,
       localAnswered: {},
@@ -405,27 +413,33 @@
     let audioCtx = null;
     function getAudio() {
       if (!state.soundOn) return null;
-      if (!audioCtx) {
-        const AudioContext = window.AudioContext || window.webkitAudioContext;
-        if (AudioContext) audioCtx = new AudioContext();
+      try {
+        if (!audioCtx) {
+          const AudioContext = window.AudioContext || window.webkitAudioContext;
+          if (AudioContext) audioCtx = new AudioContext();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+        return audioCtx;
+      } catch (e) {
+        return null;
       }
-      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
-      return audioCtx;
     }
 
     function playTone(freq, duration = 0.12, type = 'sine', gainVal = 0.12) {
       const ctx = getAudio();
       if (!ctx) return;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, ctx.currentTime);
-      gain.gain.setValueAtTime(gainVal, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + duration);
+      try {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, ctx.currentTime);
+        gain.gain.setValueAtTime(gainVal, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + duration);
+      } catch (e) {}
     }
 
     function playSound(name) {
@@ -459,6 +473,7 @@
     // =========================================================================
     function showToast(msg) {
       const el = document.getElementById('toast');
+      if (!el) return;
       el.textContent = msg;
       el.classList.remove('opacity-0', 'translate-y-4');
       el.classList.add('opacity-100', 'translate-y-0');
@@ -471,6 +486,7 @@
 
     function initSnow() {
       const layer = document.getElementById('snow-layer');
+      if (!layer) return;
       const flakes = ['❄', '❅', '❆', '•'];
       for (let i = 0; i < 28; i++) {
         const span = document.createElement('span');
@@ -486,6 +502,7 @@
 
     function launchConfetti() {
       const canvas = document.getElementById('confetti-canvas');
+      if (!canvas) return;
       const ctx = canvas.getContext('2d');
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
@@ -560,10 +577,14 @@
 
     window.confirmReturnHome = function() {
       if (!state.role) return;
-      if (state.role === 'teacher' && state.pin && state.mqttClient && state.mqttClient.connected) {
-        try {
-          state.mqttClient.publish(`${TOPIC_PREFIX}/${state.pin}/state`, '', { retain: true });
-        } catch (e) {}
+      if (state.role === 'teacher' && state.pin) {
+        const closeMsg = { type: 'session_closed', pin: state.pin, updatedAt: Date.now() };
+        postToNtfy(stateTopic(state.pin), closeMsg);
+        if (state.mqttClient && state.mqttClient.connected) {
+          try {
+            state.mqttClient.publish(stateTopic(state.pin), '', { retain: true });
+          } catch (e) {}
+        }
       }
       cleanupNetwork();
       state.role = null;
@@ -581,113 +602,272 @@
       clearInterval(state.questionTimerInterval);
       clearInterval(state.breakTimerInterval);
       clearTimeout(window._brokerFallbackTimer);
+      clearTimeout(window._netErrorTimer);
+      clearTimeout(window._ntfyDebounceTimer);
+      clearTimeout(window._studentPingDelay);
       clearInterval(window._joinRetryInterval);
       clearTimeout(window._joinTimeout);
       state.demoTimeouts.forEach(t => clearTimeout(t));
       state.demoTimeouts = [];
+      if (state.eventSource) {
+        try { state.eventSource.close(); } catch (e) {}
+        state.eventSource = null;
+      }
       if (state.mqttClient) {
         try { state.mqttClient.end(true); } catch (e) {}
         state.mqttClient = null;
       }
+      state.httpsReady = false;
+      state.mqttReady = false;
       state.netStatus = 'idle';
     }
 
     // =========================================================================
-    // 5. LIVE SYNC ENGINE (SECURE WEBSOCKETS + RETAINED STATE)
+    // 5. LIVE SYNC ENGINE (PURE HTTPS POORT 443 + MQTT BACK-UP + LOKAAL)
     // =========================================================================
-    function connectMqttBroker(onConnectedCallback) {
+    function stateTopic(pin) {
+      return `${TOPIC_PREFIX}_${pin}_st`;
+    }
+
+    function eventsTopic(pin) {
+      return `${TOPIC_PREFIX}_${pin}_ev`;
+    }
+
+    function makeMsgId(prefix) {
+      return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    }
+
+    function isDuplicateMsg(msg) {
+      if (!msg || !msg.msgId) return false;
+      if (processedMsgIds.has(msg.msgId)) return true;
+      processedMsgIds.add(msg.msgId);
+      if (processedMsgIds.size > 400) {
+        const oldest = processedMsgIds.values().next().value;
+        processedMsgIds.delete(oldest);
+      }
+      return false;
+    }
+
+    function updateNetStatus() {
+      const prev = state.netStatus;
+      if (state.httpsReady || state.mqttReady) {
+        clearTimeout(window._netErrorTimer);
+        state.netStatus = 'ready';
+      } else if (state.netStatus !== 'error') {
+        state.netStatus = 'connecting';
+      }
+      if (prev !== state.netStatus) {
+        render();
+      }
+    }
+
+    function postToNtfy(topic, payloadObj) {
+      try {
+        fetch(`${NTFY_BASE}/${topic}`, {
+          method: 'POST',
+          body: JSON.stringify(payloadObj)
+        }).catch(() => {});
+      } catch (e) {}
+    }
+
+    function openNtfyStream(topic, useLatest, onPayload) {
+      if (state.eventSource) {
+        try { state.eventSource.close(); } catch (e) {}
+        state.eventSource = null;
+      }
+      if (typeof EventSource === 'undefined') return;
+
+      const url = `${NTFY_BASE}/${topic}/sse${useLatest ? '?since=latest' : ''}`;
+      let es;
+      try {
+        es = new EventSource(url);
+      } catch (e) {
+        return;
+      }
+      state.eventSource = es;
+
+      es.onopen = () => {
+        state.httpsReady = true;
+        updateNetStatus();
+        if (state.role === 'teacher') {
+          broadcastGameState(true);
+        } else if (state.role === 'student' && state.pin) {
+          clearTimeout(window._studentPingDelay);
+          window._studentPingDelay = setTimeout(() => {
+            if (!state.session && state.pin) {
+              sendStudentEvent({ type: 'ping', pin: state.pin });
+            }
+          }, 1200);
+        }
+      };
+
+      es.onmessage = (ev) => {
+        try {
+          const wrapper = JSON.parse(ev.data);
+          if (wrapper && wrapper.event === 'message' && wrapper.message) {
+            const payload = JSON.parse(wrapper.message);
+            onPayload(payload);
+          }
+        } catch (e) {}
+      };
+
+      es.onerror = () => {
+        if (es.readyState === EventSource.CLOSED) {
+          state.httpsReady = false;
+          updateNetStatus();
+        }
+      };
+    }
+
+    function connectMqttBroker(onConnectedCallback, onMessageCallback) {
       if (state.mqttClient) {
         try { state.mqttClient.end(true); } catch (e) {}
         state.mqttClient = null;
       }
       clearTimeout(window._brokerFallbackTimer);
 
-      if (typeof mqtt === 'undefined') {
-        state.netStatus = 'error';
-        render();
+      if (typeof mqtt === 'undefined' || state.brokerIndex >= BROKERS.length) {
         return null;
       }
 
-      state.netStatus = 'connecting';
-      const brokerUrl = BROKERS[state.brokerIndex % BROKERS.length];
-      const client = mqtt.connect(brokerUrl, {
-        clientId: 'kq_' + Math.random().toString(36).slice(2, 10),
-        clean: true,
-        connectTimeout: 4500,
-        reconnectPeriod: 1500
-      });
+      const brokerUrl = BROKERS[state.brokerIndex];
+      let client;
+      try {
+        client = mqtt.connect(brokerUrl, {
+          clientId: 'kq_' + Math.random().toString(36).slice(2, 10),
+          clean: true,
+          connectTimeout: 4000,
+          reconnectPeriod: 0
+        });
+      } catch (e) {
+        return null;
+      }
       state.mqttClient = client;
 
-      // Automatische overschakeling naar back-upserver als eerste server geblokkeerd wordt
-      window._brokerFallbackTimer = setTimeout(() => {
-        if (!client.connected && state.netStatus === 'connecting') {
-          state.brokerIndex++;
-          connectMqttBroker(onConnectedCallback);
+      const tryNextBroker = () => {
+        if (state.mqttReady) return;
+        clearTimeout(window._brokerFallbackTimer);
+        try { client.end(true); } catch (e) {}
+        state.brokerIndex++;
+        if (state.brokerIndex < BROKERS.length) {
+          connectMqttBroker(onConnectedCallback, onMessageCallback);
         }
-      }, 4500);
+      };
+
+      window._brokerFallbackTimer = setTimeout(() => {
+        if (!client.connected) tryNextBroker();
+      }, 4200);
 
       client.on('connect', () => {
         clearTimeout(window._brokerFallbackTimer);
-        state.netStatus = 'ready';
+        state.mqttReady = true;
+        updateNetStatus();
         if (onConnectedCallback) onConnectedCallback(client);
-        render();
+      });
+
+      client.on('message', (topic, message) => {
+        if (onMessageCallback) onMessageCallback(topic, message);
       });
 
       client.on('error', () => {
-        if (state.netStatus !== 'ready') {
-          state.netStatus = 'error';
-          render();
-        }
+        if (!state.mqttReady) tryNextBroker();
       });
 
       return client;
     }
 
-    function broadcastGameState() {
-      if (state.role !== 'teacher' || !state.pin) return;
-      const payloadObj = {
+    // Compacte payload zodat berichten klein (<4KB) en snel blijven
+    function buildCompactStatePayload() {
+      const qKey = String(state.session?.qIndex ?? 0);
+      return {
         type: 'state_update',
+        msgId: makeMsgId('st'),
         pin: state.pin,
         session: state.session,
-        players: state.players,
+        players: state.players.map(p => ({
+          id: p.id,
+          name: p.name,
+          avatar: p.avatar,
+          score: p.score || 0,
+          streak: p.streak || 0,
+          correctCount: p.correctCount || 0,
+          ans: p.answers?.[qKey] ? {
+            choice: p.answers[qKey].choice,
+            points: p.answers[qKey].points,
+            correct: p.answers[qKey].correct
+          } : null
+        })),
         updatedAt: Date.now()
       };
-      const jsonStr = JSON.stringify(payloadObj);
+    }
 
-      if (state.mqttClient && state.mqttClient.connected) {
-        try {
-          state.mqttClient.publish(`${TOPIC_PREFIX}/${state.pin}/state`, jsonStr, { qos: 1, retain: true });
-        } catch (e) {}
-      }
+    function broadcastGameState(urgent = true) {
+      if (state.role !== 'teacher' || !state.pin) return;
+      const payloadObj = buildCompactStatePayload();
+      const topic = stateTopic(state.pin);
+
+      // 1. Lokaal tabblad-kanaal (altijd direct)
       if (localChannel) {
         try { localChannel.postMessage(payloadObj); } catch (e) {}
+      }
+
+      // 2. MQTT WebSocket back-up (indien verbonden)
+      if (state.mqttClient && state.mqttClient.connected) {
+        try {
+          state.mqttClient.publish(topic, JSON.stringify(payloadObj), { qos: 1, retain: true });
+        } catch (e) {}
+      }
+
+      // 3. Pure HTTPS poort 443 (gedebounced bij niet-urgente lobby-updates)
+      if (urgent) {
+        clearTimeout(window._ntfyDebounceTimer);
+        state.lastNtfyStateSent = Date.now();
+        postToNtfy(topic, payloadObj);
+      } else if (state.session?.phase !== 'question') {
+        clearTimeout(window._ntfyDebounceTimer);
+        window._ntfyDebounceTimer = setTimeout(() => {
+          if (state.role === 'teacher' && state.pin) {
+            state.lastNtfyStateSent = Date.now();
+            postToNtfy(stateTopic(state.pin), buildCompactStatePayload());
+          }
+        }, 900);
       }
     }
 
     function setupTeacherNetwork(pin) {
       cleanupNetwork();
       state.brokerIndex = 0;
+      state.netStatus = 'connecting';
 
       if (localChannel) {
         localChannel.onmessage = (ev) => handleTeacherIncomingEvent(ev.data);
       }
 
-      const attachTopics = (client) => {
-        client.subscribe(`${TOPIC_PREFIX}/${pin}/events`, { qos: 1 });
-        broadcastGameState();
-      };
+      // Kanaal 1: Pure HTTPS poort 443 (werkt door vrijwel elke schoolfirewall)
+      openNtfyStream(eventsTopic(pin), false, handleTeacherIncomingEvent);
 
-      const client = connectMqttBroker(attachTopics);
-      if (client) {
-        client.on('message', (topic, message) => {
-          if (topic === `${TOPIC_PREFIX}/${pin}/events`) {
+      // Kanaal 2: Parallelle MQTT-back-up (indien poorten openstaan)
+      connectMqttBroker(
+        (client) => {
+          client.subscribe(eventsTopic(pin), { qos: 1 });
+          broadcastGameState(false);
+        },
+        (topic, message) => {
+          if (topic === eventsTopic(pin)) {
             try {
-              const data = JSON.parse(message.toString());
-              handleTeacherIncomingEvent(data);
+              handleTeacherIncomingEvent(JSON.parse(message.toString()));
             } catch (e) {}
           }
-        });
-      }
+        }
+      );
+
+      // Pas foutmelding tonen als na 9 seconden geen enkel kanaal verbonden is
+      window._netErrorTimer = setTimeout(() => {
+        if (!state.httpsReady && !state.mqttReady) {
+          state.netStatus = 'error';
+          render();
+        }
+      }, 9000);
     }
 
     window.retryTeacherConnection = function() {
@@ -696,9 +876,11 @@
 
     function handleTeacherIncomingEvent(msg) {
       if (!msg || msg.pin !== state.pin || state.role !== 'teacher') return;
+      if (isDuplicateMsg(msg)) return;
 
       if (msg.type === 'ping') {
-        broadcastGameState();
+        const shouldSendHttps = (Date.now() - state.lastNtfyStateSent) > 4000;
+        broadcastGameState(shouldSendHttps);
         return;
       }
 
@@ -721,7 +903,7 @@
           });
           if (state.session?.phase === 'lobby') playSound('join');
         }
-        broadcastGameState();
+        broadcastGameState(false);
         render();
         return;
       }
@@ -788,7 +970,7 @@
           });
         }
       }
-      broadcastGameState();
+      broadcastGameState(true);
       render();
       showToast('4 Demo-teams toegevoegd! 🤖');
     };
@@ -799,7 +981,7 @@
       playSound('reveal');
       p.score = (p.score || 0) + 250;
       p.nameBonusGiven = true;
-      broadcastGameState();
+      broadcastGameState(true);
       render();
       showToast(`+250 bonuspunten voor ${p.name}! 🎉`);
     };
@@ -811,7 +993,7 @@
       }
       playSound('reveal');
       state.session = { ...state.session, phase: 'round_intro', qIndex: 0, roundId: 1 };
-      broadcastGameState();
+      broadcastGameState(true);
       render();
     };
 
@@ -820,7 +1002,7 @@
       const qIndex = state.session.qIndex;
       const now = Date.now();
       state.session = { ...state.session, phase: 'question', questionStartTime: now };
-      broadcastGameState();
+      broadcastGameState(true);
       render();
       startTeacherQuestionTimer();
       scheduleDemoAnswers(qIndex, now);
@@ -905,14 +1087,14 @@
       }
 
       state.session = { ...state.session, phase: 'reveal' };
-      broadcastGameState();
+      broadcastGameState(true);
       render();
     };
 
     window.showLeaderboard = function() {
       playSound('click');
       state.session = { ...state.session, phase: 'leaderboard' };
-      broadcastGameState();
+      broadcastGameState(true);
       render();
     };
 
@@ -924,7 +1106,7 @@
         state.breakSecondsLeft = 600;
         state.breakRunning = false;
         state.session = { ...state.session, phase: 'break', breakDone: true };
-        broadcastGameState();
+        broadcastGameState(true);
         render();
         return;
       }
@@ -933,7 +1115,7 @@
         playSound('fanfare');
         launchConfetti();
         state.session = { ...state.session, phase: 'podium' };
-        broadcastGameState();
+        broadcastGameState(true);
         render();
         return;
       }
@@ -944,7 +1126,7 @@
 
       if (nextRound !== prevRound) {
         state.session = { ...state.session, phase: 'round_intro', qIndex: nextIdx, roundId: nextRound };
-        broadcastGameState();
+        broadcastGameState(true);
         render();
       } else {
         state.session = { ...state.session, qIndex: nextIdx };
@@ -989,7 +1171,7 @@
       const diff = amount - prevBonus;
       p.score = (p.score || 0) + diff;
       p.breakBonus = amount;
-      broadcastGameState();
+      broadcastGameState(true);
       render();
       showToast(`${p.name}: +${amount} punten voor de Menselijke Kerstboom!`);
     };
@@ -999,7 +1181,7 @@
       state.breakRunning = false;
       playSound('click');
       state.session = { ...state.session, phase: 'round_intro', qIndex: 12, roundId: 4 };
-      broadcastGameState();
+      broadcastGameState(true);
       render();
     };
 
@@ -1055,7 +1237,7 @@
         }
       };
 
-      broadcastGameState();
+      broadcastGameState(false);
       checkAllAnsweredTeacher();
       render();
     }
@@ -1088,21 +1270,41 @@
     };
 
     function sendStudentEvent(payload) {
-      if (state.mqttClient && state.mqttClient.connected && state.pin) {
+      if (!state.pin) return;
+      const msg = { ...payload, msgId: payload.msgId || makeMsgId('ev') };
+      const topic = eventsTopic(state.pin);
+
+      // 1. Lokaal tabblad-kanaal
+      if (localChannel) {
+        try { localChannel.postMessage(msg); } catch (e) {}
+      }
+
+      // 2. MQTT WebSocket back-up (indien verbonden)
+      if (state.mqttClient && state.mqttClient.connected) {
         try {
-          state.mqttClient.publish(`${TOPIC_PREFIX}/${state.pin}/events`, JSON.stringify(payload), { qos: 1 });
+          state.mqttClient.publish(topic, JSON.stringify(msg), { qos: 1 });
         } catch (e) {}
       }
-      if (localChannel) {
-        try { localChannel.postMessage(payload); } catch (e) {}
-      }
+
+      // 3. Pure HTTPS poort 443 (primaire route)
+      postToNtfy(topic, msg);
     }
 
     function handleIncomingStateForStudent(msg) {
-      if (!msg || msg.type !== 'state_update' || msg.pin !== state.pin) return;
+      if (!msg || msg.pin !== state.pin) return;
+      if (msg.type === 'session_closed') return;
+      if (msg.type !== 'state_update') return;
+      if (msg.updatedAt && (Date.now() - msg.updatedAt) > 2 * 60 * 60 * 1000) return;
+      if (isDuplicateMsg(msg)) return;
+
       const prevPhase = state.session?.phase;
       state.session = msg.session;
-      state.players = msg.players || [];
+
+      const qKey = String(msg.session?.qIndex ?? 0);
+      state.players = (msg.players || []).map(p => ({
+        ...p,
+        answers: p.answers || (p.ans ? { [qKey]: p.ans } : {})
+      }));
 
       if (state.joining && state.myPlayerId) {
         completeStudentEntry();
@@ -1145,30 +1347,30 @@
         localChannel.onmessage = (ev) => handleIncomingStateForStudent(ev.data);
       }
 
-      const subscribeTopic = (client) => {
-        client.subscribe(`${TOPIC_PREFIX}/${pin}/state`, { qos: 1 });
-        sendStudentEvent({ type: 'ping', pin });
-      };
+      // Kanaal 1: Pure HTTPS poort 443 met since=latest (haalt direct de actuele lobby/vraag op)
+      openNtfyStream(stateTopic(pin), true, handleIncomingStateForStudent);
 
+      // Kanaal 2: Parallelle MQTT-back-up
       if (state.mqttClient && state.mqttClient.connected) {
-        subscribeTopic(state.mqttClient);
+        state.mqttClient.subscribe(stateTopic(pin), { qos: 1 });
         return;
       }
 
       state.brokerIndex = 0;
-      const client = connectMqttBroker(subscribeTopic);
-      if (client) {
-        client.on('message', (topic, message) => {
-          if (topic === `${TOPIC_PREFIX}/${state.pin}/state`) {
+      connectMqttBroker(
+        (client) => {
+          client.subscribe(stateTopic(pin), { qos: 1 });
+        },
+        (topic, message) => {
+          if (topic === stateTopic(state.pin)) {
             const raw = message.toString();
             if (!raw) return;
             try {
-              const data = JSON.parse(raw);
-              handleIncomingStateForStudent(data);
+              handleIncomingStateForStudent(JSON.parse(raw));
             } catch (e) {}
           }
-        });
-      }
+        }
+      );
     }
 
     // Automatisch herverbinden als smartphone-scherm even op slaapstand ging
@@ -1212,7 +1414,7 @@
         if (state.joining) {
           sendStudentEvent({ type: 'ping', pin: pinInput });
         }
-      }, 1500);
+      }, 2200);
 
       clearTimeout(window._joinTimeout);
       window._joinTimeout = setTimeout(() => {
@@ -1223,7 +1425,7 @@
           showToast('Spelcode niet gevonden! Controleer of de quiz openstaat op het digibord.');
           render();
         }
-      }, 9000);
+      }, 10000);
     };
 
     window.handleStudentAnswer = function(choice) {
@@ -1270,14 +1472,20 @@
 
     function render() {
       const app = document.getElementById('app');
-      if (!state.role) {
-        app.innerHTML = renderLanding();
-        return;
-      }
-      if (state.role === 'teacher') {
-        renderTeacher(app);
-      } else {
-        renderStudent(app);
+      if (!app) return;
+      try {
+        if (!state.role) {
+          app.innerHTML = renderLanding();
+          return;
+        }
+        if (state.role === 'teacher') {
+          renderTeacher(app);
+        } else {
+          renderStudent(app);
+        }
+      } catch (err) {
+        console.error('Renderfout:', err);
+        showToast('Er ging iets mis bij het tonen van het scherm.');
       }
     }
 
@@ -1343,8 +1551,11 @@
 
     function renderTeacherLobby() {
       const showLocalHint = isLocalOrSandboxEnv() && !state.customPublicUrl;
+      const channelLabel = state.httpsReady && state.mqttReady
+        ? 'HTTPS 443 + WSS'
+        : state.httpsReady ? 'HTTPS 443' : 'WSS';
       const statusBadge = state.netStatus === 'ready'
-        ? `<span class="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300 bg-emerald-500/15 px-3 py-1 rounded-full mb-3"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> Live klaar voor smartphones</span>`
+        ? `<span class="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300 bg-emerald-500/15 px-3 py-1 rounded-full mb-3"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> Live klaar voor smartphones (${channelLabel})</span>`
         : state.netStatus === 'connecting'
           ? `<span class="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300 bg-amber-500/15 px-3 py-1 rounded-full mb-3"><i class="fa-solid fa-spinner fa-spin"></i> Live verbinding openen...</span>`
           : `<button onclick="retryTeacherConnection()" class="inline-flex items-center gap-1.5 text-xs font-bold text-rose-300 bg-rose-500/20 hover:bg-rose-500/30 px-3 py-1 rounded-full mb-3">⚠️ Verbinding verbroken • Klik om te herverbinden</button>`;
@@ -1980,15 +2191,17 @@
     // 9. OPSTARTEN
     // =========================================================================
     window.onload = function() {
-      initSnow();
-
-      // Controleer of de leerling via QR-code (?pin=XXXXXX) binnenkomt
-      const params = new URLSearchParams(window.location.search);
-      const urlPin = params.get('pin');
-      if (urlPin && /^\d{6}$/.test(urlPin)) {
-        window.openStudentJoin(urlPin);
-      } else {
-        render();
+      try {
+        initSnow();
+        const params = new URLSearchParams(window.location.search);
+        const urlPin = params.get('pin');
+        if (urlPin && /^\d{6}$/.test(urlPin)) {
+          window.openStudentJoin(urlPin);
+        } else {
+          render();
+        }
+      } catch (err) {
+        console.error('Opstartfout:', err);
       }
     };
   </script>
