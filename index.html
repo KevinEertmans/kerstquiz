@@ -15,8 +15,8 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <!-- QRCode.js -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-  <!-- PeerJS voor directe live-verbinding tussen digibord en smartphones -->
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <!-- MQTT over Secure WebSockets (poort 443) voor live-koppeling tussen digibord en smartphones -->
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 
   <style>
     :root {
@@ -114,7 +114,7 @@
   <div id="snow-layer" aria-hidden="true"></div>
   <canvas id="confetti-canvas"></canvas>
 
-  <!-- Toast notificatie -->
+  <!-- Toast notificatie (vervangt alert) -->
   <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-xl bg-amber-400 text-emerald-950 font-bold shadow-2xl transition-all duration-300 opacity-0 pointer-events-none translate-y-4 text-center max-w-[90vw]">
     Melding
   </div>
@@ -147,7 +147,7 @@
 
   <script>
     // =========================================================================
-    // 1. QUIZDATA (25 VRAGEN + ACTIEVE PAUZE)
+    // 1. QUIZDATA (EXACT 25 VRAGEN + ACTIEVE PAUZE)
     // =========================================================================
     const ROUNDS = [
       { id: 1, title: "Ronde 1: Films & Gaming", subtitle: "6 vragen • Snelheid levert extra punten op!", icon: "🎬", color: "from-red-600 to-rose-800" },
@@ -358,9 +358,14 @@
     ];
 
     // =========================================================================
-    // 2. APPLICATIESTATE & LIVE VERBINDINGEN (PEERJS + BROADCASTCHANNEL)
+    // 2. APPLICATIESTATE & LIVE VERBINDING (WSS PORT 443 + BROADCASTCHANNEL)
     // =========================================================================
-    const PEER_PREFIX = 'grote-kerstquiz-nl-';
+    const TOPIC_PREFIX = 'grote-kerstquiz-live-2026';
+    const BROKERS = [
+      'wss://broker.emqx.io:8084/mqtt',
+      'wss://broker.hivemq.com:8884/mqtt'
+    ];
+
     let localChannel = null;
     try {
       if (typeof BroadcastChannel !== 'undefined') {
@@ -379,13 +384,12 @@
       myName: '',
       selectedAvatar: AVATARS[0],
       soundOn: true,
-      // Verbindingsstatus
-      peer: null,
-      peerStatus: 'idle', // 'idle' | 'connecting' | 'ready' | 'error'
-      connections: {},    // Voor leerkracht: map van peerId -> DataConnection
-      hostConn: null,     // Voor leerling: DataConnection naar leerkracht
+      // Verbinding & status
+      mqttClient: null,
+      brokerIndex: 0,
+      netStatus: 'idle', // 'idle' | 'connecting' | 'ready' | 'error'
       joining: false,
-      localAnswered: {},  // Optimistische lokale status voor leerling per vraagindex
+      localAnswered: {},
       customPublicUrl: '',
       // Timers
       questionTimerInterval: null,
@@ -427,11 +431,19 @@
     function playSound(name) {
       if (!state.soundOn) return;
       if (name === 'tick') playTone(880, 0.05, 'triangle', 0.06);
-      if (name === 'join') { playTone(523, 0.1, 'sine', 0.1); setTimeout(() => playTone(659, 0.12, 'sine', 0.1), 90); }
+      if (name === 'join') {
+        playTone(523, 0.1, 'sine', 0.1);
+        setTimeout(() => playTone(659, 0.12, 'sine', 0.1), 90);
+      }
       if (name === 'click') playTone(600, 0.06, 'sine', 0.08);
-      if (name === 'reveal') { playTone(440, 0.12, 'triangle', 0.12); setTimeout(() => playTone(660, 0.25, 'triangle', 0.14), 120); }
+      if (name === 'reveal') {
+        playTone(440, 0.12, 'triangle', 0.12);
+        setTimeout(() => playTone(660, 0.25, 'triangle', 0.14), 120);
+      }
       if (name === 'fanfare') {
-        [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => playTone(f, 0.28, 'triangle', 0.15), i * 130));
+        [523, 659, 784, 1046].forEach((f, i) => {
+          setTimeout(() => playTone(f, 0.28, 'triangle', 0.15), i * 130);
+        });
       }
     }
 
@@ -443,7 +455,7 @@
     };
 
     // =========================================================================
-    // 4. HULPFUNCTIES (TOAST, SNEEUW, CONFETTI, URLS)
+    // 4. HULPFUNCTIES (TOAST, SNEEUW, CONFETTI, KOPIËREN)
     // =========================================================================
     function showToast(msg) {
       const el = document.getElementById('toast');
@@ -454,7 +466,7 @@
       window._toastTimer = setTimeout(() => {
         el.classList.add('opacity-0', 'translate-y-4');
         el.classList.remove('opacity-100', 'translate-y-0');
-      }, 3000);
+      }, 3200);
     }
 
     function initSnow() {
@@ -548,6 +560,11 @@
 
     window.confirmReturnHome = function() {
       if (!state.role) return;
+      if (state.role === 'teacher' && state.pin && state.mqttClient && state.mqttClient.connected) {
+        try {
+          state.mqttClient.publish(`${TOPIC_PREFIX}/${state.pin}/state`, '', { retain: true });
+        } catch (e) {}
+      }
       cleanupNetwork();
       state.role = null;
       state.pin = null;
@@ -563,99 +580,125 @@
     function cleanupNetwork() {
       clearInterval(state.questionTimerInterval);
       clearInterval(state.breakTimerInterval);
+      clearTimeout(window._brokerFallbackTimer);
+      clearInterval(window._joinRetryInterval);
+      clearTimeout(window._joinTimeout);
       state.demoTimeouts.forEach(t => clearTimeout(t));
       state.demoTimeouts = [];
-      if (state.hostConn) { try { state.hostConn.close(); } catch (e) {} state.hostConn = null; }
-      Object.values(state.connections).forEach(c => { try { c.close(); } catch (e) {} });
-      state.connections = {};
-      if (state.peer) { try { state.peer.destroy(); } catch (e) {} state.peer = null; }
-      state.peerStatus = 'idle';
+      if (state.mqttClient) {
+        try { state.mqttClient.end(true); } catch (e) {}
+        state.mqttClient = null;
+      }
+      state.netStatus = 'idle';
     }
 
     // =========================================================================
-    // 5. LIVE SYNC ENGINE (PEERJS OVER INTERNET + BROADCASTCHANNEL LOKAAL)
+    // 5. LIVE SYNC ENGINE (SECURE WEBSOCKETS + RETAINED STATE)
     // =========================================================================
-    function broadcastToAllStudents() {
-      if (state.role !== 'teacher' || !state.pin) return;
-      const payload = {
-        type: 'state_update',
-        pin: state.pin,
-        session: state.session,
-        players: state.players
-      };
+    function connectMqttBroker(onConnectedCallback) {
+      if (state.mqttClient) {
+        try { state.mqttClient.end(true); } catch (e) {}
+        state.mqttClient = null;
+      }
+      clearTimeout(window._brokerFallbackTimer);
 
-      // 1. Stuur naar alle verbonden smartphones via PeerJS
-      Object.values(state.connections).forEach(conn => {
-        if (conn && conn.open) {
-          try { conn.send(payload); } catch (e) {}
+      if (typeof mqtt === 'undefined') {
+        state.netStatus = 'error';
+        render();
+        return null;
+      }
+
+      state.netStatus = 'connecting';
+      const brokerUrl = BROKERS[state.brokerIndex % BROKERS.length];
+      const client = mqtt.connect(brokerUrl, {
+        clientId: 'kq_' + Math.random().toString(36).slice(2, 10),
+        clean: true,
+        connectTimeout: 4500,
+        reconnectPeriod: 1500
+      });
+      state.mqttClient = client;
+
+      // Automatische overschakeling naar back-upserver als eerste server geblokkeerd wordt
+      window._brokerFallbackTimer = setTimeout(() => {
+        if (!client.connected && state.netStatus === 'connecting') {
+          state.brokerIndex++;
+          connectMqttBroker(onConnectedCallback);
+        }
+      }, 4500);
+
+      client.on('connect', () => {
+        clearTimeout(window._brokerFallbackTimer);
+        state.netStatus = 'ready';
+        if (onConnectedCallback) onConnectedCallback(client);
+        render();
+      });
+
+      client.on('error', () => {
+        if (state.netStatus !== 'ready') {
+          state.netStatus = 'error';
+          render();
         }
       });
 
-      // 2. Stuur naar eventuele andere tabbladen op dezelfde computer
+      return client;
+    }
+
+    function broadcastGameState() {
+      if (state.role !== 'teacher' || !state.pin) return;
+      const payloadObj = {
+        type: 'state_update',
+        pin: state.pin,
+        session: state.session,
+        players: state.players,
+        updatedAt: Date.now()
+      };
+      const jsonStr = JSON.stringify(payloadObj);
+
+      if (state.mqttClient && state.mqttClient.connected) {
+        try {
+          state.mqttClient.publish(`${TOPIC_PREFIX}/${state.pin}/state`, jsonStr, { qos: 1, retain: true });
+        } catch (e) {}
+      }
       if (localChannel) {
-        try { localChannel.postMessage(payload); } catch (e) {}
+        try { localChannel.postMessage(payloadObj); } catch (e) {}
       }
     }
 
     function setupTeacherNetwork(pin) {
       cleanupNetwork();
-      state.peerStatus = 'connecting';
+      state.brokerIndex = 0;
 
-      // Luister ook op lokaal BroadcastChannel
       if (localChannel) {
-        localChannel.onmessage = (ev) => handleTeacherIncomingData(ev.data, null);
+        localChannel.onmessage = (ev) => handleTeacherIncomingEvent(ev.data);
       }
 
-      if (typeof Peer === 'undefined') {
-        state.peerStatus = 'error';
-        render();
-        return;
-      }
+      const attachTopics = (client) => {
+        client.subscribe(`${TOPIC_PREFIX}/${pin}/events`, { qos: 1 });
+        broadcastGameState();
+      };
 
-      const peerId = PEER_PREFIX + pin;
-      const peer = new Peer(peerId, { debug: 0 });
-      state.peer = peer;
-
-      peer.on('open', () => {
-        state.peerStatus = 'ready';
-        render();
-      });
-
-      peer.on('connection', (conn) => {
-        state.connections[conn.peer] = conn;
-        conn.on('open', () => {
-          conn.send({
-            type: 'state_update',
-            pin: state.pin,
-            session: state.session,
-            players: state.players
-          });
+      const client = connectMqttBroker(attachTopics);
+      if (client) {
+        client.on('message', (topic, message) => {
+          if (topic === `${TOPIC_PREFIX}/${pin}/events`) {
+            try {
+              const data = JSON.parse(message.toString());
+              handleTeacherIncomingEvent(data);
+            } catch (e) {}
+          }
         });
-        conn.on('data', (data) => handleTeacherIncomingData(data, conn));
-        conn.on('close', () => { delete state.connections[conn.peer]; });
-        conn.on('error', () => { delete state.connections[conn.peer]; });
-      });
-
-      peer.on('error', (err) => {
-        if (err.type === 'unavailable-id') {
-          // PIN bezet op server -> genereer automatisch een nieuwe
-          state.pin = String(Math.floor(100000 + Math.random() * 900000));
-          state.session.pin = state.pin;
-          document.getElementById('header-pin-val').textContent = state.pin;
-          setupTeacherNetwork(state.pin);
-        } else {
-          console.warn('PeerJS melding:', err);
-          state.peerStatus = 'error';
-          render();
-        }
-      });
+      }
     }
 
-    function handleTeacherIncomingData(msg, conn) {
+    window.retryTeacherConnection = function() {
+      if (state.pin) setupTeacherNetwork(state.pin);
+    };
+
+    function handleTeacherIncomingEvent(msg) {
       if (!msg || msg.pin !== state.pin || state.role !== 'teacher') return;
 
-      if (msg.type === 'ping_session') {
-        broadcastToAllStudents();
+      if (msg.type === 'ping') {
+        broadcastGameState();
         return;
       }
 
@@ -678,7 +721,7 @@
           });
           if (state.session?.phase === 'lobby') playSound('join');
         }
-        broadcastToAllStudents();
+        broadcastGameState();
         render();
         return;
       }
@@ -745,7 +788,7 @@
           });
         }
       }
-      broadcastToAllStudents();
+      broadcastGameState();
       render();
       showToast('4 Demo-teams toegevoegd! 🤖');
     };
@@ -756,7 +799,7 @@
       playSound('reveal');
       p.score = (p.score || 0) + 250;
       p.nameBonusGiven = true;
-      broadcastToAllStudents();
+      broadcastGameState();
       render();
       showToast(`+250 bonuspunten voor ${p.name}! 🎉`);
     };
@@ -768,7 +811,7 @@
       }
       playSound('reveal');
       state.session = { ...state.session, phase: 'round_intro', qIndex: 0, roundId: 1 };
-      broadcastToAllStudents();
+      broadcastGameState();
       render();
     };
 
@@ -777,7 +820,7 @@
       const qIndex = state.session.qIndex;
       const now = Date.now();
       state.session = { ...state.session, phase: 'question', questionStartTime: now };
-      broadcastToAllStudents();
+      broadcastGameState();
       render();
       startTeacherQuestionTimer();
       scheduleDemoAnswers(qIndex, now);
@@ -862,14 +905,14 @@
       }
 
       state.session = { ...state.session, phase: 'reveal' };
-      broadcastToAllStudents();
+      broadcastGameState();
       render();
     };
 
     window.showLeaderboard = function() {
       playSound('click');
       state.session = { ...state.session, phase: 'leaderboard' };
-      broadcastToAllStudents();
+      broadcastGameState();
       render();
     };
 
@@ -881,7 +924,7 @@
         state.breakSecondsLeft = 600;
         state.breakRunning = false;
         state.session = { ...state.session, phase: 'break', breakDone: true };
-        broadcastToAllStudents();
+        broadcastGameState();
         render();
         return;
       }
@@ -890,7 +933,7 @@
         playSound('fanfare');
         launchConfetti();
         state.session = { ...state.session, phase: 'podium' };
-        broadcastToAllStudents();
+        broadcastGameState();
         render();
         return;
       }
@@ -901,7 +944,7 @@
 
       if (nextRound !== prevRound) {
         state.session = { ...state.session, phase: 'round_intro', qIndex: nextIdx, roundId: nextRound };
-        broadcastToAllStudents();
+        broadcastGameState();
         render();
       } else {
         state.session = { ...state.session, qIndex: nextIdx };
@@ -946,7 +989,7 @@
       const diff = amount - prevBonus;
       p.score = (p.score || 0) + diff;
       p.breakBonus = amount;
-      broadcastToAllStudents();
+      broadcastGameState();
       render();
       showToast(`${p.name}: +${amount} punten voor de Menselijke Kerstboom!`);
     };
@@ -956,7 +999,7 @@
       state.breakRunning = false;
       playSound('click');
       state.session = { ...state.session, phase: 'round_intro', qIndex: 12, roundId: 4 };
-      broadcastToAllStudents();
+      broadcastGameState();
       render();
     };
 
@@ -1012,7 +1055,7 @@
         }
       };
 
-      broadcastToAllStudents();
+      broadcastGameState();
       checkAllAnsweredTeacher();
       render();
     }
@@ -1026,6 +1069,17 @@
       state.pin = prefillPin || '';
       document.getElementById('header-badge').textContent = 'Team';
       render();
+      if (/^\d{6}$/.test(state.pin)) {
+        prewarmStudentConnection(state.pin);
+      }
+    };
+
+    window.onStudentPinInput = function(val) {
+      const clean = val.replace(/\D/g, '').slice(0, 6);
+      state.pin = clean;
+      if (clean.length === 6) {
+        prewarmStudentConnection(clean);
+      }
     };
 
     window.selectAvatar = function(av) {
@@ -1033,127 +1087,94 @@
       render();
     };
 
-    function sendToTeacher(payload) {
-      if (state.hostConn && state.hostConn.open) {
-        try { state.hostConn.send(payload); } catch (e) {}
+    function sendStudentEvent(payload) {
+      if (state.mqttClient && state.mqttClient.connected && state.pin) {
+        try {
+          state.mqttClient.publish(`${TOPIC_PREFIX}/${state.pin}/events`, JSON.stringify(payload), { qos: 1 });
+        } catch (e) {}
       }
       if (localChannel) {
         try { localChannel.postMessage(payload); } catch (e) {}
       }
     }
 
-    function applyIncomingStateForStudent(msg) {
+    function handleIncomingStateForStudent(msg) {
       if (!msg || msg.type !== 'state_update' || msg.pin !== state.pin) return;
       const prevPhase = state.session?.phase;
       state.session = msg.session;
       state.players = msg.players || [];
 
-      if (state.joining) {
-        state.joining = false;
-        playSound('join');
-        document.getElementById('header-pin-pill').classList.remove('hidden');
-        document.getElementById('header-pin-pill').classList.add('flex');
-        document.getElementById('header-pin-val').textContent = state.pin;
+      if (state.joining && state.myPlayerId) {
+        completeStudentEntry();
+        return;
       }
 
       if (state.session?.phase === 'podium' && prevPhase !== 'podium') {
         playSound('fanfare');
         launchConfetti();
       }
+      if (state.myPlayerId) {
+        render();
+      }
+    }
+
+    function completeStudentEntry() {
+      clearInterval(window._joinRetryInterval);
+      clearTimeout(window._joinTimeout);
+      state.joining = false;
+      playSound('join');
+      document.getElementById('header-pin-pill').classList.remove('hidden');
+      document.getElementById('header-pin-pill').classList.add('flex');
+      document.getElementById('header-pin-val').textContent = state.pin;
+
+      sendStudentEvent({
+        type: 'player_join',
+        pin: state.pin,
+        player: {
+          id: state.myPlayerId,
+          pin: state.pin,
+          name: state.myName,
+          avatar: state.selectedAvatar
+        }
+      });
       render();
     }
 
-    function connectStudentToHost(pinInput, isReconnect = false) {
-      if (!isReconnect) {
-        state.joining = true;
-        render();
-      }
-
-      // 1. Luister lokaal (als leerling in tweede browsertab op zelfde laptop meespeelt)
+    function prewarmStudentConnection(pin) {
       if (localChannel) {
-        localChannel.onmessage = (ev) => {
-          applyIncomingStateForStudent(ev.data);
-        };
-        localChannel.postMessage({
-          type: 'player_join',
-          pin: pinInput,
-          player: { id: state.myPlayerId, pin: pinInput, name: state.myName, avatar: state.selectedAvatar }
-        });
+        localChannel.onmessage = (ev) => handleIncomingStateForStudent(ev.data);
       }
 
-      // 2. Verbind over internet via PeerJS naar het digibord
-      if (typeof Peer === 'undefined') {
-        if (!isReconnect) {
-          state.joining = false;
-          showToast('Kan verbindingsmodule niet laden. Controleer je internet!');
-          render();
-        }
+      const subscribeTopic = (client) => {
+        client.subscribe(`${TOPIC_PREFIX}/${pin}/state`, { qos: 1 });
+        sendStudentEvent({ type: 'ping', pin });
+      };
+
+      if (state.mqttClient && state.mqttClient.connected) {
+        subscribeTopic(state.mqttClient);
         return;
       }
 
-      if (state.peer) { try { state.peer.destroy(); } catch (e) {} }
-      const peer = new Peer({ debug: 0 });
-      state.peer = peer;
-
-      const failTimer = setTimeout(() => {
-        if (state.joining) {
-          state.joining = false;
-          state.myPlayerId = null;
-          showToast('Spelcode niet gevonden! Controleer de 6 cijfers op het digibord.');
-          render();
-        }
-      }, 8000);
-
-      peer.on('open', () => {
-        const conn = peer.connect(PEER_PREFIX + pinInput, { reliable: true });
-        state.hostConn = conn;
-
-        conn.on('open', () => {
-          clearTimeout(failTimer);
-          conn.send({
-            type: 'player_join',
-            pin: pinInput,
-            player: { id: state.myPlayerId, pin: pinInput, name: state.myName, avatar: state.selectedAvatar }
-          });
-        });
-
-        conn.on('data', (msg) => {
-          clearTimeout(failTimer);
-          applyIncomingStateForStudent(msg);
-        });
-
-        conn.on('close', () => {
-          state.hostConn = null;
-        });
-
-        conn.on('error', () => {
-          clearTimeout(failTimer);
-          if (state.joining) {
-            state.joining = false;
-            state.myPlayerId = null;
-            showToast('Verbinding met digibord mislukt. Probeer opnieuw!');
-            render();
+      state.brokerIndex = 0;
+      const client = connectMqttBroker(subscribeTopic);
+      if (client) {
+        client.on('message', (topic, message) => {
+          if (topic === `${TOPIC_PREFIX}/${state.pin}/state`) {
+            const raw = message.toString();
+            if (!raw) return;
+            try {
+              const data = JSON.parse(raw);
+              handleIncomingStateForStudent(data);
+            } catch (e) {}
           }
         });
-      });
-
-      peer.on('error', () => {
-        clearTimeout(failTimer);
-        if (state.joining) {
-          state.joining = false;
-          state.myPlayerId = null;
-          showToast('Spelcode niet gevonden op het netwerk!');
-          render();
-        }
-      });
+      }
     }
 
-    // Automatisch herverbinden als smartphone-scherm even uitstond
+    // Automatisch herverbinden als smartphone-scherm even op slaapstand ging
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && state.role === 'student' && state.myPlayerId && state.pin) {
-        if (!state.hostConn || !state.hostConn.open) {
-          connectStudentToHost(state.pin, true);
-        }
+      if (document.visibilityState === 'visible' && state.role === 'student' && state.pin) {
+        prewarmStudentConnection(state.pin);
       }
     });
 
@@ -1175,8 +1196,34 @@
       state.myName = nameInput;
       state.myPlayerId = 'p_' + Math.random().toString(36).slice(2, 10);
       state.localAnswered = {};
+      state.joining = true;
+      render();
 
-      connectStudentToHost(pinInput, false);
+      // Als de sessie via voorverbinding al binnen is: meteen doorgaan!
+      if (state.session && state.session.pin === pinInput) {
+        completeStudentEntry();
+        return;
+      }
+
+      prewarmStudentConnection(pinInput);
+
+      clearInterval(window._joinRetryInterval);
+      window._joinRetryInterval = setInterval(() => {
+        if (state.joining) {
+          sendStudentEvent({ type: 'ping', pin: pinInput });
+        }
+      }, 1500);
+
+      clearTimeout(window._joinTimeout);
+      window._joinTimeout = setTimeout(() => {
+        if (state.joining) {
+          clearInterval(window._joinRetryInterval);
+          state.joining = false;
+          state.myPlayerId = null;
+          showToast('Spelcode niet gevonden! Controleer of de quiz openstaat op het digibord.');
+          render();
+        }
+      }, 9000);
     };
 
     window.handleStudentAnswer = function(choice) {
@@ -1193,7 +1240,7 @@
       playSound('click');
       render();
 
-      sendToTeacher({
+      sendStudentEvent({
         type: 'submit_answer',
         pin: state.pin,
         playerId: state.myPlayerId,
@@ -1234,6 +1281,7 @@
       }
     }
 
+    // --- LANDINGPAGINA ---
     function renderLanding() {
       return `
         <div class="animate-pop max-w-3xl mx-auto text-center py-6">
@@ -1268,6 +1316,7 @@
       `;
     }
 
+    // --- LEERKRACHT SCHERMEN ---
     function renderTeacher(app) {
       const phase = state.session?.phase || 'lobby';
       if (phase === 'lobby') {
@@ -1275,7 +1324,7 @@
         const qrEl = document.getElementById('qr-container');
         if (qrEl && typeof QRCode !== 'undefined') {
           qrEl.innerHTML = '';
-          new QRCode(qrEl, { text: getJoinUrl(), width: 180, height: 180, colorDark: "#0A1D16", colorLight: "#FFFFFF" });
+          new QRCode(qrEl, { text: getJoinUrl(), width: 185, height: 185, colorDark: "#0A1D16", colorLight: "#FFFFFF" });
         }
       } else if (phase === 'round_intro') {
         app.innerHTML = renderTeacherRoundIntro();
@@ -1294,11 +1343,11 @@
 
     function renderTeacherLobby() {
       const showLocalHint = isLocalOrSandboxEnv() && !state.customPublicUrl;
-      const statusBadge = state.peerStatus === 'ready'
+      const statusBadge = state.netStatus === 'ready'
         ? `<span class="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300 bg-emerald-500/15 px-3 py-1 rounded-full mb-3"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> Live klaar voor smartphones</span>`
-        : state.peerStatus === 'connecting'
+        : state.netStatus === 'connecting'
           ? `<span class="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300 bg-amber-500/15 px-3 py-1 rounded-full mb-3"><i class="fa-solid fa-spinner fa-spin"></i> Live verbinding openen...</span>`
-          : `<span class="inline-flex items-center gap-1.5 text-xs font-bold text-rose-300 bg-rose-500/15 px-3 py-1 rounded-full mb-3">⚠️ Alleen lokale tab-modus</span>`;
+          : `<button onclick="retryTeacherConnection()" class="inline-flex items-center gap-1.5 text-xs font-bold text-rose-300 bg-rose-500/20 hover:bg-rose-500/30 px-3 py-1 rounded-full mb-3">⚠️ Verbinding verbroken • Klik om te herverbinden</button>`;
 
       const playersHtml = state.players.length === 0
         ? `<div class="col-span-full py-10 text-center text-emerald-200/60 text-lg">Wachten op teams... Scan de QR-code of gebruik de spelcode!</div>`
@@ -1323,8 +1372,8 @@
           ${showLocalHint ? `
             <div class="glass-card rounded-2xl p-4 border border-amber-400/50 bg-amber-500/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-sm">
               <div class="text-amber-100">
-                <b class="text-amber-300"><i class="fa-solid fa-circle-info mr-1"></i> Tip voor gebruik met smartphones in de klas:</b>
-                Omdat deze pagina nu vanuit een privé-omgeving of lokaal bestand draait, kunnen smartphones de QR-code nog niet openen. Zet dit HTML-bestand gratis online (bijv. sleep het naar <b>app.netlify.com/drop</b> of <b>tiiny.host</b>) of plak hieronder jouw publieke link:
+                <b class="text-amber-300"><i class="fa-solid fa-circle-info mr-1"></i> Let op voor gebruik met smartphones:</b>
+                Je draait dit bestand nu vanuit een lokaal bestand of privé-preview. Zet het bestand online (bijv. via <b>app.netlify.com/drop</b> of <b>tiiny.host</b>) of plak hieronder je publieke link:
               </div>
               <input type="url" placeholder="Plak publieke URL (https://...)" value="${escapeHtml(state.customPublicUrl)}" onchange="updateCustomUrl(this.value)"
                 class="w-full sm:w-64 shrink-0 px-3 py-2 rounded-xl bg-black/30 border border-amber-300/40 text-white text-xs focus:outline-none focus:border-amber-300">
@@ -1332,6 +1381,7 @@
           ` : ''}
 
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+            <!-- QR & PIN -->
             <div class="lg:col-span-5 glass-card rounded-3xl p-6 sm:p-8 flex flex-col items-center justify-center text-center">
               ${statusBadge}
               <span class="text-xs font-bold uppercase tracking-widest text-amber-300 mb-2">Scan om mee te spelen</span>
@@ -1339,10 +1389,11 @@
               <div class="text-sm text-emerald-200/80 mb-1">Of voer deze spelcode in:</div>
               <div class="font-display text-5xl sm:text-6xl font-black tracking-[0.18em] text-amber-300 mb-4">${state.pin}</div>
               <button onclick="copyJoinLink()" class="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-bold flex items-center justify-center gap-2 transition">
-                <i class="fa-solid fa-link"></i> Kopieer deel-link voor leerlingen
+                <i class="fa-solid fa-link"></i> Kopieer deel-link
               </button>
             </div>
 
+            <!-- Aangemelde teams -->
             <div class="lg:col-span-7 glass-card rounded-3xl p-6 sm:p-8 flex flex-col justify-between">
               <div>
                 <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
@@ -1890,7 +1941,7 @@
 
           <div>
             <label class="block text-xs font-bold uppercase tracking-wider text-emerald-200 mb-1.5">Spelcode (6 cijfers)</label>
-            <input id="student-pin" type="text" inputmode="numeric" maxlength="6" value="${escapeHtml(state.pin || '')}" required placeholder="123456"
+            <input id="student-pin" type="text" inputmode="numeric" maxlength="6" value="${escapeHtml(state.pin || '')}" oninput="onStudentPinInput(this.value)" required placeholder="123456"
               class="w-full text-center text-3xl font-display font-black tracking-[0.2em] py-3 rounded-2xl bg-white/10 border border-white/20 text-amber-300 focus:outline-none focus:border-amber-300">
           </div>
 
@@ -1930,6 +1981,8 @@
     // =========================================================================
     window.onload = function() {
       initSnow();
+
+      // Controleer of de leerling via QR-code (?pin=XXXXXX) binnenkomt
       const params = new URLSearchParams(window.location.search);
       const urlPin = params.get('pin');
       if (urlPin && /^\d{6}$/.test(urlPin)) {
